@@ -1,0 +1,20 @@
+{
+  "case_id": "case6",
+  "models": {
+    "code": "ollama_chat/deepseek-r1:1.5b",
+    "security": "ollama/deepseek-r1:1.5b",
+    "log": "ollama_chat/deepseek-r1:1.5b"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "",
+      "risk_level": "HIGH",
+      "key_improvements": []
+    },
+    "findings": [],
+    "tests": [],
+    "patch": ""
+  },
+  "security": {},
+  "log": null
+}

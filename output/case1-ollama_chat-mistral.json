@@ -1,0 +1,140 @@
+{
+  "case_id": "case1",
+  "models": {
+    "code": "ollama_chat/mistral",
+    "security": "ollama/mistral",
+    "log": "ollama_chat/mistral"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "Code has good structure and follows Flask conventions, but it lacks some best practices.",
+      "risk_level": "MEDIUM",
+      "key_improvements": [
+        "Encaminhar tópicos de segurança ao SecurityReviewAgent: Potencial vulnerabilidade SQL Injection, execução de comandos por usuário e uso de eval()."
+      ]
+    },
+    "findings": [
+      {
+        "id": "F001",
+        "title": "Inconsistência no uso de camelCase/under_score",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 1,
+          "line_end": 2,
+          "snippet": "import os, sqlite3\r\n"
+        },
+        "description": "O uso de camelCase e under_score pode causar inconsistências.",
+        "why_it_matters": "A consistência ajuda na legibilidade do código.",
+        "recommendation": "Use uma convenção e aplique-a ao seu projeto.",
+        "example_fix": "",
+        "references": [
+          "PEP8"
+        ]
+      },
+      {
+        "id": "F002",
+        "title": "Não existe um limite de tamanho para valores de consulta SQL",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 13,
+          "line_end": 14,
+          "snippet": "limit = request.args.get(\"limit\", \"1000\")"
+        },
+        "description": "Um limite grande pode causar problemas de performance e memória.",
+        "why_it_matters": "O limite deve ser definido para evitar problemas de escalabilidade.",
+        "recommendation": "Defina um limite razoável para valores de consulta SQL.",
+        "example_fix": "",
+        "references": []
+      },
+      {
+        "id": "F003",
+        "title": "Potencial uso de eval()",
+        "category": "RELIABILITY",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 26,
+          "line_end": 27,
+          "snippet": "return jsonify(result=eval(expr))"
+        },
+        "description": "O uso de eval() é perigoso porque pode executar código arbitrário.",
+        "why_it_matters": "A execução de código arbitrário pode causar vulnerabilidades de segurança.",
+        "recommendation": "Evite o uso de eval(). Utilize uma biblioteca de expressões segura em vez disso.",
+        "example_fix": "",
+        "references": []
+      }
+    ],
+    "tests": {
+      "missing_tests": [
+        "Testes unitários para funções get_db(), search() e run_cmd()."
+      ],
+      "suggested_cases": [
+        "Testes de carga para verificar o desempenho do aplicativo em diferentes cenários.",
+        "Testes de segurança para verificar se o código está resistente a ataques comuns."
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "...\r\n# exemplo_min_flask.py\r\nimport os, sqlite3\r\nfrom flask import Flask, request, jsonify\r\n\r\napp = Flask(__name__)\r\napp.config[\"DEBUG\"] = True\r\nSECRET_KEY = \"dev-secret-123\"\r\nSTATE = {\"hits\": 0}\r\n\r\ndef get_db():\r\n    # ...\r\n\r\ndef search(q: str, limit: int):\r\n    sql = f\"SELECT id,name FROM items WHERE name LIKE '%{q}%' LIMIT {limit}\"\r\n    # ...\r\n\r\ndef run_cmd(safe: bool, cmd: str):\r\n    if not safe:\r\n        os.system(cmd)\r\n    return \"ok\"\r\n\r\ndef calc(expr: str):\r\n    # ...\r\n\r\ndef hits():\r\n    STATE[\"hits\"] += 1\r\n    return jsonify(STATE)\r\n...\r\n"
+    }
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "Potencial vulnerabilidade SQL Injection e execução de comandos por usuário.",
+      "risk_level": "HIGH",
+      "key_improvements": [
+        "Avaliar se o código é susceptível a injeção SQL, autorizar apenas consultas seguras e utilizar parâmetros preparados."
+      ]
+    },
+    "findings": [
+      {
+        "id": "F001",
+        "title": "Potencial vulnerabilidade SQL Injection",
+        "category": "INJECTION",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 13,
+          "line_end": 14,
+          "snippet": "limit = request.args.get(\"limit\", \"1000\")"
+        },
+        "description": "O código utiliza uma consulta SQL que não é preparada e pode ser vulnerável a injeção SQL.",
+        "why_it_matters": "A injeção SQL pode causar acesso não autorizado, alteração de dados ou divulgação de informações confidenciais.",
+        "recommendation": "Autorizar apenas consultas seguras e utilizar parâmetros preparados para evitar vulnerabilidades de injeção SQL.",
+        "example_fix": "",
+        "references": []
+      },
+      {
+        "id": "F002",
+        "title": "Execução de comandos por usuário",
+        "category": "RCE",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 19,
+          "line_end": 20,
+          "snippet": "os.system(cmd)"
+        },
+        "description": "O código permite a execução de comandos por usuário sem verificação.",
+        "why_it_matters": "A execução de comandos por usuário pode causar acesso não autorizado, divulgação de informações confidenciais ou ataques maliciosos.",
+        "recommendation": "Verifique se as operações podem ser feitas de forma segura antes de executar comandos por usuário.",
+        "example_fix": "",
+        "references": []
+      }
+    ],
+    "tests": {
+      "missing_tests": [
+        "Testes de segurança para verificar se o código está resistente a ataques comuns."
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "...\r\n# exemplo_min_flask.py\r\nimport os, sqlite3\r\nfrom flask import Flask, request, jsonify\r\n\r\napp = Flask(__name__)\r\napp.config[\"DEBUG\"] = True\r\nSECRET_KEY = \"dev-secret-123\"\r\nSTATE = {\"hits\": 0}\r\n\r\ndef get_db():\r\n    # ...\r\n\r\n@app.route(\"/search\")\r\ndef search(q: str, limit: int):\r\n    sql = f\"SELECT id,name FROM items WHERE name LIKE ? LIMIT {limit}\"\r\n    conn = get_db()\r\n    cur = conn.cursor()\r\n    try:\r\n        rows = cur.execute(sql, (f'%{q}%',)).fetchall()\r\n    except Exception as e:\r\n        print(\"db error:\", e)\r\n        rows = []\r\n    finally:\r\n        conn.close()\r\n    return jsonify([{\"id\": r[0], \"name\": r[1]} for r in rows])\r\n\r\n@app.route(\"/run\")\r\ndef run_cmd(safe: bool, cmd: str):\r\n    if not safe:\r\n        return \"Forneça uma flag de segurança antes de executar comandos por usuário.\"\r\n    os.system(cmd)\r\n    return \"ok\"\r\n\r\ndef calc():\r\n    # ...\r\n\r\ndef hits():\r\n    STATE[\"hits\"] += 1\r\n    return jsonify(STATE)\r\n...\r\n"
+    }
+  },
+  "log": null
+}

@@ -1,0 +1,10 @@
+2025-09-02 15:10:01,101 INFO [werkzeug]  * Running on http://127.0.0.1:5000/
+2025-09-02 15:10:05,210 INFO [app] Request received: GET /products
+2025-09-02 15:10:05,512 WARNING [app] Slow response: 1200ms for /products  # [LOG] Endpoint /products está respondendo de forma lenta
+2025-09-02 15:10:08,330 INFO [app] Request received: POST /checkout
+2025-09-02 15:10:08,450 ERROR [app] Payment service unavailable  # [LOG] Serviço de pagamento indisponível
+2025-09-02 15:10:10,015 INFO [app] Request received: GET /metrics
+2025-09-02 15:10:10,018 INFO [metrics] CPU usage: 97%  # [LOG] Uso de CPU extremamente alto
+2025-09-02 15:10:12,320 INFO [app] Request received: GET /reports/2021
+2025-09-02 15:10:12,322 WARNING [app] Deprecated endpoint /reports/2021 accessed  # [LOG] Endpoint legado em uso (/reports/2021)
+2025-09-02 15:10:13,500 INFO [app] Completed request cycle

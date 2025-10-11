@@ -1,0 +1,91 @@
+{
+  "case_id": "log2",
+  "models": {
+    "code": "ollama_chat/llama3.1:8b",
+    "security": "ollama/llama3.1:8b",
+    "log": "ollama_chat/llama3.1:8b"
+  },
+  "review": null,
+  "security": null,
+  "log": {
+    "summary": {
+      "overall_assessment": "Sistema operando dentro dos parâmetros normais com alguns pontos de atenção",
+      "incident_severity": "MEDIUM",
+      "key_observations": [
+        "Pico de erro no serviço de pagamento",
+        "Uso de CPU extremamente alto"
+      ],
+      "forward_to_security": [],
+      "time_window": {
+        "start": "",
+        "end": ""
+      },
+      "missing_context": [
+        "Ambiente",
+        "Versão do sistema"
+      ]
+    },
+    "signals": {
+      "top_errors": [
+        {
+          "error_code": "ERROR [app] Payment service unavailable",
+          "count": 1
+        }
+      ],
+      "top_sources": [],
+      "latency_stats_ms": {
+        "p50": 0,
+        "p95": 1200,
+        "p99": 0,
+        "max": 0
+      },
+      "peaks": [
+        {
+          "metric": "CPU usage",
+          "value": 97,
+          "timestamp": "2025-09-02T15:10:10"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "id": "L001",
+        "title": "Pico de erro no serviço de pagamento",
+        "category": "ERROR",
+        "severity": "HIGH",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02T15:10:08,450"
+        },
+        "description": "O serviço de pagamento não está disponível.",
+        "why_it_matters": "Pode afetar a capacidade do sistema de realizar pagamentos.",
+        "recommendation": "Verificar o status do serviço de pagamento e tomar medidas corretivas se necessário.",
+        "example_evidence": "\"ERROR [app] Payment service unavailable\"",
+        "references": []
+      },
+      {
+        "id": "L002",
+        "title": "Uso de CPU extremamente alto",
+        "category": "OBSERVABILITY",
+        "severity": "HIGH",
+        "location": {
+          "source": "metrics",
+          "timestamp_range": "2025-09-02T15:10:10,018"
+        },
+        "description": "O uso de CPU está extremamente alto.",
+        "why_it_matters": "Pode afetar a performance do sistema e causar problemas de escalabilidade.",
+        "recommendation": "Verificar o consumo de recursos do sistema e tomar medidas corretivas se necessário.",
+        "example_evidence": "\"CPU usage: 97%\"",
+        "references": []
+      }
+    ],
+    "next_steps": [
+      "Verificar o status do serviço de pagamento",
+      "Investigar a causa do uso de CPU extremamente alto"
+    ],
+    "suggested_queries": [
+      "SELECT * FROM logs WHERE source='app' AND timestamp > '2025-09-02T15:10:08,450'",
+      "SELECT * FROM metrics WHERE metric='cpu_usage' AND timestamp > '2025-09-02T15:10:10,018'"
+    ]
+  }
+}

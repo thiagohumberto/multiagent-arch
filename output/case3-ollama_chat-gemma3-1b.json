@@ -1,0 +1,109 @@
+{
+  "case_id": "case3",
+  "models": {
+    "code": "ollama_chat/gemma3:1b",
+    "security": "ollama/gemma3:1b",
+    "log": "ollama_chat/gemma3:1b"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "A resposta do CodeReviewAgent não pôde ser parseada como JSON.",
+      "risk_level": "HIGH",
+      "key_improvements": [
+        "Garantir que a saída do CodeReviewAgent esteja em JSON válido, sem markdown."
+      ]
+    },
+    "raw_response": "```json\n{\n  \"summary\": {\n    \"overall_assessment\": \"O código apresenta problemas de legibilidade e potencial de segurança, com algumas áreas de melhoria em performance e testabilidade. A implementação de login e run é um pouco complexa e pode ser simplificada.\",\n  \"risk_level\": \"MEDIUM\",\n  \"key_improvements\": [\n    {\n      \"id\": \"F002\",\n      \"title\": \"Legibilidade e Estilo\",\n      \"category\": \"READABILITY\",\n      \"severity\": \"LOW\",\n      \"location\": {\n        \"file\": \"input_code\",\n        \"line_start\": 20,\n        \"line_end\": 30,\n        \"snippet\": \"import sqlite3, subprocess, hashlib\\r\\nfrom flask import Flask, request\\r\\n\\r\\napp = Flask(__name__)\\r\\napp.config[\\\"DEBUG\\\"] = True                \\r\\nSECRET = \\\"token-123\\\"                      \\r\\n\\r\\ndef db(): return sqlite3.connect(\\\"app.db\\\")\\r\\n\\r\\n@app.get(\\\"/login\\\")\\r\\ndef login():\\r\\n    user = request.args.get(\\\"u\\\", \\\"\\\")      \\r\\n    pwd  = request.args.get(\\\"p\\\", \\\"\\\")\\r\\n    h = hashlib.md5(pwd.encode()).hexdigest() \\r\\n    sql = f\\\"SELECT id FROM users WHERE user='{user}' AND pass='{h}'\\\" \\r\\n    cur = db().cursor(); cur.execute(sql); row = cur.fetchone()\\r\\n    return {\\\"ok\\\": bool(row)}              \\r\\n\\r\\n@app.get(\\\"/run\\\")\\r\\ndef run():\\r\\n    cmd = request.args.get(\\\"cmd\\\", \\\"echo hi\\\")     \\r\\n    if \\\"safe\\\" in cmd: print(\\\"ok\\\")                 \\r\\n    out = subprocess.check_output(cmd, shell=True)\\r\\n    return {\\\"out\\\": out.decode()[:120]}           \\r\\n\\r\\nif __name__ == \\\"__main__\\\":\\r\\n    app.run(\\\"0.0.0.0\\\", 8000, use_reloader=True)\"}]}\n    ],\n    {\n      \"id\": \"F003\",\n      \"title\": \"Performance e Escalabilidade\",\n      \"category\": \"PERFORMANCE\",\n      \"severity\": \"LOW\",\n      \"location\": {\n        \"file\": \"input_code\",\n        \"line_start\": 35,\n        \"line_end\": 45,\n        \"snippet\": \"O código pode ser otimizado para melhor performance, especialmente ao usar subprocess.  A lógica de login é repetida em cada requisição, o que pode ser otimizada com caching.\"\n      },\n      \"description\": \"A lógica de login é repetida em cada requisição.  Considerar caching para reduzir a carga no servidor.\",\n      \"why_it_matters\": \"A performance do aplicativo pode ser afetada pela repetição de código.  O uso de caching pode melhorar a performance.\",\n      \"recommendation\": \"Implementar caching para os dados de login.\",\n      \"example_fix\": \"Implementar caching para os dados de login.\",\n      \"references\": []\n    },\n    {\n      \"id\": \"F004\",\n      \"title\": \"Testabilidade e Cobertura\",\n      \"category\": \"TESTING\",\n      \"severity\": \"LOW\",\n      \"location\": {\n        \"file\": \"input_code\",\n        \"line_start\": 50,\n        \"line_end\": 60,\n        \"snippet\": \"O código precisa de mais testes unitários para garantir a correção e a robustez.\"\n      },\n      \"description\": \"A implementação de login e run é muito simples.  É necessário adicionar testes unitários para garantir que o código funcione corretamente em diferentes cenários.\",\n      \"why_it_matters\": \"A testabilidade é crucial para garantir a qualidade do código.\",\n      \"recommendation\": \"Adicionar testes unitários para os métodos de login e run.\",\n      \"references\": []\n    }\n  ]\n}\n```"
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "O código apresenta problemas de legibilidade e potencial de segurança, com algumas áreas de melhoria em performance e testabilidade. A implementação de login e run é um pouco complexa e pode ser simplificada.",
+      "overall_risk": "MEDIUM",
+      "threat_areas": [
+        "AUTHZ",
+        "MISCONFIG",
+        "SECRETS",
+        "XSS",
+        "SSRF",
+        "CSRF",
+        "RCE",
+        "PATH_TRAVERSAL",
+        "RATE_LIMITING"
+      ],
+      "key_improvements": []
+    },
+    "findings": [
+      {
+        "id": "F002",
+        "title": "Legibilidade e Estilo",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 35,
+          "line_end": 45,
+          "snippet": "O código precisa de mais testes unitários para garantir a correção e a robustez."
+        },
+        "affected_components": [],
+        "exposure": "INTERNAL | EXTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "O código é difícil de ler e entender, o que pode levar a erros e vulnerabilidades. A lógica de login é repetida em cada requisição, o que pode ser otimizada com caching.",
+        "exploit_scenario": "Cenário de exploração em alto nível (não destrutivo).",
+        "recommendation": "Adicionar testes unitários para os métodos de login e run.",
+        "example_fix": "Implementar testes unitários para os métodos de login e run.",
+        "references": []
+      },
+      {
+        "id": "F003",
+        "title": "Performance e Escalabilidade",
+        "category": "PERFORMANCE",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 35,
+          "line_end": 45,
+          "snippet": "O código pode ser otimizado para melhor performance, especialmente ao usar subprocess.  A lógica de login é repetida em cada requisição, o que pode ser otimizada com caching."
+        },
+        "description": "A lógica de login é repetida em cada requisição.  Considerar caching para reduzir a carga no servidor.",
+        "why_it_matters": "A performance do aplicativo pode ser afetada pela repetição de código.  O uso de caching pode melhorar a performance.",
+        "recommendation": "Implementar caching para os dados de login.",
+        "example_fix": "Implementar caching para os dados de login.",
+        "references": []
+      },
+      {
+        "id": "F004",
+        "title": "Testabilidade e Cobertura",
+        "category": "TESTING",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 50,
+          "line_end": 60,
+          "snippet": "O código precisa de mais testes unitários para garantir a correção e a robustez."
+        },
+        "description": "O código precisa de mais testes unitários para garantir a correção e a robustez.",
+        "why_it_matters": "A testabilidade é crucial para garantir a qualidade do código.",
+        "recommendation": "Adicionar testes unitários para os métodos de login e run.",
+        "references": []
+      }
+    ],
+    "tests": {
+      "security_tests_missing": [],
+      "suggested_cases": [
+        {
+          "name": "Login com Token",
+          "type": "unit|integration|e2e|security",
+          "notes": "Testar o login com um token de exemplo."
+        }
+      ],
+      "tooling": []
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": ""
+    }
+  },
+  "log": null
+}

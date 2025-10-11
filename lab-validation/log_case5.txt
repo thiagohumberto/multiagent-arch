@@ -1,0 +1,15 @@
+2025-09-02 17:30:01,001 INFO  [Main] Application starting...
+2025-09-02 17:30:01,220 INFO  [Config] Loading configuration from config.yml
+2025-09-02 17:30:01,500 WARN  [Config] Missing property 'maxThreads', using default=1  # [LOG] Configuração crítica ausente (maxThreads=1)
+2025-09-02 17:30:02,002 INFO  [Worker] Starting job processor
+2025-09-02 17:30:02,500 INFO  [Worker] Processing task id=201
+2025-09-02 17:30:02,900 ERROR [Worker] Division by zero at Calculator.java:88  # [LOG] Exceção divisão por zero
+2025-09-02 17:30:03,200 INFO  [Worker] Retrying task id=201
+2025-09-02 17:30:03,800 WARN  [Worker] Task id=201 took 3.1s to execute  # [LOG] Job demorando muito (>3s)
+2025-09-02 17:30:04,050 INFO  [Worker] Processing task id=202
+2025-09-02 17:30:04,200 ERROR [Worker] FileNotFoundException: config/secret.key  # [LOG] Arquivo crítico ausente (secret.key)
+2025-09-02 17:30:05,002 INFO  [Metrics] CPU load = 98%  # [LOG] Uso de CPU muito alto
+2025-09-02 17:30:05,100 INFO  [Metrics] Memory usage = 65%
+2025-09-02 17:30:05,500 INFO  [Worker] Task id=202 failed, moving to dead-letter queue
+2025-09-02 17:30:06,000 INFO  [Main] Application shutting down...
+2025-09-02 17:30:06,500 INFO  [Main] Cleanup complete

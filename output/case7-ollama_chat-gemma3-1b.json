@@ -1,0 +1,58 @@
+{
+  "case_id": "case7",
+  "models": {
+    "code": "ollama_chat/gemma3:1b",
+    "security": "ollama/gemma3:1b",
+    "log": "ollama_chat/gemma3:1b"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "A resposta do CodeReviewAgent não pôde ser parseada como JSON.",
+      "risk_level": "HIGH",
+      "key_improvements": [
+        "Garantir que a saída do CodeReviewAgent esteja em JSON válido, sem markdown."
+      ]
+    },
+    "raw_response": "```json\n{\n  \"summary\": {\n    \"overall_assessment\": \"Código Java simples com algumas inconsistências e oportunidades de melhoria em legibilidade e tratamento de erros. A utilização de `URL` e `HttpURLConnection` é um pouco excessiva para uma tarefa tão simples. A falta de tratamento de erros é um ponto de atenção.\",\n    \"risk_level\": \"MEDIUM\",\n    \"key_improvements\": [\n      \"Adicionar tratamento de erros robusto para `URL` e `HttpURLConnection`.\",\n      \"Implementar tratamento de erros para a conexão de dados.\",\n      \"Melhorar a legibilidade do código, especialmente com a utilização de `String` e `toUpperCase()`.\",\n      \"Considerar a utilização de um framework de desenvolvimento Java para simplificar a tarefa.\",\n      \"Adicionar comentários para explicar o propósito de cada seção do código.\"\n    ]\n  },\n  \"findings\": [\n    {\n      \"id\": \"F002\",\n      \"title\": \"Legibilidade e Tratamento de Erros\",\n      \"category\": \"READABILITY\",\n      \"severity\": \"MEDIUM\",\n      \"location\": {\n        \"file\": \"input_code\",\n        \"line_start\": 13,\n        \"line_end\": 28,\n        \"snippet\": \"String API_KEY = \\\"dev-key-123\\\";\\r\\n\\r\\npublic static void main(String[] args) throws Exception {\\r\\n    String user = args.length>0? args[0] : \\\"guest\\\";\\r\\n    String url = \\\"http://httpbin.org/get?u=\\\" + user;\\r\\n    HttpURLConnection c = (HttpURLConnection)new URL(url).openConnection();\\r\\n    c.setRequestProperty(\\\"X-API-Key\\\", API_KEY);\\r\\n    InputStream in = c.getInputStream(); \\r\\n    String body = new String(in.readAllBytes());\\r\\n    System.out.println(\\\"resp=\\\" + body.substring(0, Math.min(120, body.length())));\\r\\n    Connection conn = DriverManager.getConnection(\\\"jdbc:sqlite:app.db\\\");\\r\\n    Statement st = conn.createStatement();\\r\\n    String sql = \\\"SELECT id FROM users WHERE name='\\\" + user + \\\"'\\\";\\r\\n    ResultSet rs = st.executeQuery(sql);\\r\\n    if (rs.next()) System.out.println(\\\"ok\\\"); else System.out.println(\\\"nope\\\");\\r\\n    File f = new File(args.length>1? args[1] : \\\"notes.txt\\\");\\r\\n    BufferedReader br = new BufferedReader(new FileReader(f));\\r\\n    String line;\\r\\n    while ((line = br.readLine()) != null) {\\r\\n      if (line.startsWith(\\\"#\\\")) continue;\\r\\n      System.out.println(line.toUpperCase());\\r\\n    }\\r\\n  }\\r\\n}\"\n    }\n  ]\n}\n```"
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "Código Java simples com algumas inconsistências e oportunidades de melhoria em legibilidade e tratamento de erros. A utilização de `URL` e `HttpURLConnection` é um pouco excessiva para uma tarefa tão simples. A falta de tratamento de erros é um ponto de atenção.",
+      "overall_risk": "MEDIUM",
+      "threat_areas": [
+        "READABILITY",
+        "TRATAMENTO_DE_ERROS",
+        "CRYPTOS",
+        "AUTHZ",
+        "MISCONFIG",
+        "SECRETS",
+        "IDOR",
+        "SECRETS",
+        "CRYPTO",
+        "XSS",
+        "SSRF",
+        "CSRF",
+        "RCE",
+        "FILE_UPLOAD",
+        "RATE_LIMITING"
+      ],
+      "key_improvements": [],
+      "findings": [
+        {
+          "id": "F002",
+          "title": "Legibilidade e Tratamento de Erros",
+          "category": "READABILITY",
+          "severity": "MEDIUM",
+          "location": {
+            "file": "input_code",
+            "line_start": 13,
+            "line_end": 28,
+            "snippet": "String API_KEY = \"dev-key-123\";\r\n\r\npublic static void main(String[] args) throws Exception {\r\n    String user = args.length>0? args[0] : \"guest\";\r\n    String url = \"http://httpbin.org/get?u=\" + user;\r\n    HttpURLConnection c = (HttpURLConnection)new URL(url).openConnection();\r\n    c.setRequestProperty(\"X-API-Key\", API_KEY);\r\n    InputStream in = c.getInputStream(); \r\n    String body = new String(in.readAllBytes());\r\n    System.out.println(\"resp=\" + body.substring(0, Math.min(120, body.length())));\r\n    Connection conn = DriverManager.getConnection(\"jdbc:sqlite:app.db\");\r\n    Statement st = conn.createStatement(); \r\n    String sql = \"SELECT id FROM users WHERE name='\" + user + \"'\"; \r\n    ResultSet rs = st.executeQuery(sql);\r\n    if (rs.next()) System.out.println(\"ok\"); else System.out.println(\"nope\");\r\n    File f = new File(args.length>1? args[1] : \"notes.txt\");\r\n    BufferedReader br = new BufferedReader(new FileReader(f));\r\n    String line;\r\n    while ((line = br.readLine()) != null) {\r\n      if (line.startsWith(\"#\")) continue;\r\n      System.out.println(line.toUpperCase());\r\n    }\r\n  }\r\n}"
+          }
+        },
+        "tests"
+      ]
+    }
+  },
+  "log": null
+}

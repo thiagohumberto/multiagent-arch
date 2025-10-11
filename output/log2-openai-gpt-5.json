@@ -1,0 +1,179 @@
+{
+  "case_id": "log2",
+  "models": {
+    "code": "openai/gpt-5",
+    "security": "openai/gpt-5",
+    "log": "openai/gpt-5"
+  },
+  "review": null,
+  "security": null,
+  "log": {
+    "summary": {
+      "overall_assessment": "Janela curta mostra serviço ativo, com pico de CPU (97%), degradação de latência no /products (1200ms) e falha de integração no checkout (Payment service unavailable). Endpoint legado (/reports/2021) ainda em uso.",
+      "incident_severity": "HIGH",
+      "key_observations": [
+        "Erro de integração no checkout: Payment service unavailable",
+        "Latência elevada em /products: 1200ms",
+        "CPU em 97% no host/processo",
+        "Endpoint legado /reports/2021 acessado",
+        "Logs sem IDs de correlação ou status code por requisição"
+      ],
+      "forward_to_security": [],
+      "time_window": {
+        "start": "2025-09-02 15:10:01",
+        "end": "2025-09-02 15:10:13"
+      },
+      "missing_context": [
+        "Ambiente (prod/stage/dev) e região",
+        "Volume de tráfego no período (RPS) e SLO/SLA de latência",
+        "Códigos de status de resposta e taxa de erro no checkout",
+        "Topologia (quantas instâncias/pods) e política de autoscaling",
+        "Versão/release em execução no período",
+        "Detalhes do provedor de pagamento e métricas/health do upstream",
+        "IDs de correlação (trace/request) para encadeamento de eventos"
+      ]
+    },
+    "signals": {
+      "top_errors": [
+        {
+          "message": "Payment service unavailable",
+          "count": 1,
+          "first_seen": "2025-09-02 15:10:08,450"
+        }
+      ],
+      "top_sources": [
+        {
+          "source": "app",
+          "count": 8
+        },
+        {
+          "source": "metrics",
+          "count": 1
+        },
+        {
+          "source": "werkzeug",
+          "count": 1
+        }
+      ],
+      "latency_stats_ms": {
+        "p50": 1200,
+        "p95": 1200,
+        "p99": 1200,
+        "max": 1200
+      },
+      "peaks": [
+        {
+          "timestamp": "2025-09-02 15:10:10,018",
+          "type": "CPU",
+          "value": "97%",
+          "note": "Uso de CPU extremamente alto"
+        },
+        {
+          "timestamp": "2025-09-02 15:10:05,512",
+          "type": "LATENCY",
+          "value": "1200ms",
+          "note": "Resposta lenta em /products"
+        },
+        {
+          "timestamp": "2025-09-02 15:10:08,450",
+          "type": "ERROR",
+          "value": "Payment service unavailable",
+          "note": "Falha no checkout (integração de pagamento)"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "id": "L001",
+        "title": "Falha de integração no checkout: serviço de pagamento indisponível",
+        "category": "INTEGRATION",
+        "severity": "HIGH",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02 15:10:08,330/2025-09-02 15:10:08,450"
+        },
+        "description": "Durante POST /checkout houve erro indicando indisponibilidade do provedor de pagamento.",
+        "why_it_matters": "Impacta diretamente conversões e receita; usuários podem não conseguir concluir compras.",
+        "recommendation": "Verificar saúde do provedor de pagamento, conectividade e status de dependências; revisar comportamento de retries/circuit breaker e monitorar taxa de erros de checkout; coordenar com o provedor e considerar failover se disponível.",
+        "example_evidence": "2025-09-02 15:10:08,450 ERROR [app] Payment service unavailable",
+        "references": []
+      },
+      {
+        "id": "L002",
+        "title": "CPU em 97% indicando saturação",
+        "category": "PERFORMANCE",
+        "severity": "HIGH",
+        "location": {
+          "source": "metrics",
+          "timestamp_range": "2025-09-02 15:10:10,018"
+        },
+        "description": "Métrica reporta uso de CPU de 97%, próximo da saturação.",
+        "why_it_matters": "CPU próxima de 100% pode causar aumento de latência, timeouts e degradação geral do serviço.",
+        "recommendation": "Investigar hot paths e carga atual (profiling), verificar mudanças recentes; considerar escala horizontal/vertical temporária e otimizações de rotas mais quentes; acompanhar CPU por instância.",
+        "example_evidence": "2025-09-02 15:10:10,018 INFO [metrics] CPU usage: 97%",
+        "references": []
+      },
+      {
+        "id": "L003",
+        "title": "Resposta lenta em /products (1200ms)",
+        "category": "PERFORMANCE",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02 15:10:05,512"
+        },
+        "description": "Aviso de latência acima do esperado para o endpoint /products.",
+        "why_it_matters": "Degrada experiência do usuário e pode indicar gargalos (DB, cache, I/O) sob carga.",
+        "recommendation": "Analisar dependências do /products (DB/Cache/HTTP), revisar consultas e caching; coletar p95/p99 e comparar com SLO; criar profiling sob carga.",
+        "example_evidence": "2025-09-02 15:10:05,512 WARNING [app] Slow response: 1200ms for /products",
+        "references": []
+      },
+      {
+        "id": "L004",
+        "title": "Endpoint legado /reports/2021 ainda em uso",
+        "category": "CONFIG",
+        "severity": "LOW",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02 15:10:12,320/2025-09-02 15:10:12,322"
+        },
+        "description": "Acesso detectado a endpoint marcado como deprecated.",
+        "why_it_matters": "Manter endpoints legados aumenta acoplamento e risco de comportamento inesperado em descontinuações.",
+        "recommendation": "Mapear consumidores do endpoint, comunicar plano de desativação e considerar redirecionamento ou feature flag para retirada gradual.",
+        "example_evidence": "2025-09-02 15:10:12,322 WARNING [app] Deprecated endpoint /reports/2021 accessed",
+        "references": []
+      },
+      {
+        "id": "L005",
+        "title": "Lacunas de observabilidade nas requisições",
+        "category": "OBSERVABILITY",
+        "severity": "LOW",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02 15:10:05,210/2025-09-02 15:10:13,500"
+        },
+        "description": "Logs não mostram IDs de correlação, status codes ou latência por requisição de forma consistente.",
+        "why_it_matters": "Dificulta correlação de erros, cálculo de taxa de falhas e análise detalhada de desempenho.",
+        "recommendation": "Padronizar logs com request/trace IDs, status code e duração por rota; integrar com APM/tracing para correlação ponta a ponta.",
+        "example_evidence": "Ex.: 'Request received: GET /products' e 'Completed request cycle' sem request id/status code.",
+        "references": []
+      }
+    ],
+    "next_steps": [
+      "Restaurar o checkout: validar disponibilidade do provedor de pagamento e conectividade; executar teste ponta a ponta do fluxo de compra.",
+      "Monitorar e aliviar CPU: verificar carga atual e processos intensivos; considerar scale-out temporário e iniciar profiling para identificar gargalos.",
+      "Investigar latência do /products: revisar dependências (DB/cache) e coletar métricas p95/p99 sob carga.",
+      "Auditar uso do endpoint legado (/reports/2021) e comunicar plano de desativação.",
+      "Aprimorar logging: incluir request/trace IDs, status codes e tempos por requisição; configurar alertas para CPU >85% e erros no checkout."
+    ],
+    "suggested_queries": [
+      "Contagem de erros por mensagem: filter level=ERROR | stats count() by message, 5m",
+      "Erros de pagamento no período: search \"Payment service unavailable\" | sort @timestamp asc",
+      "Latências registradas: search \"Slow response:\" | extract endpoint=/\\S+\\s for\\s(?<endpoint>\\S+) , ms=(?<latency>\\d+) | stats p50(latency), p95(latency), p99(latency), max(latency) by endpoint",
+      "Série temporal de CPU: search source=metrics \"CPU usage\" | extract cpu=(?<cpu>\\d+) | timeseries avg(cpu) 1m",
+      "Uso de endpoint legado: search \"Deprecated endpoint\" OR \"/reports/2021\" | stats count() by client/ip, @timestamp bin 10m",
+      "Tráfego por endpoint: search \"Request received:\" | extract method=(?<method>\\S+) , path=(?<path>\\S+) | stats count() by path, method, 5m",
+      "Correlação checkout->erros: search (\"Request received: POST /checkout\" OR level=ERROR) | sort @timestamp asc | correlate within 2m"
+    ]
+  }
+}

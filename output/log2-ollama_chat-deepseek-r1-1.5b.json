@@ -1,0 +1,40 @@
+{
+  "case_id": "log2",
+  "models": {
+    "code": "ollama_chat/deepseek-r1:1.5b",
+    "security": "ollama/deepseek-r1:1.5b",
+    "log": "ollama_chat/deepseek-r1:1.5b"
+  },
+  "review": null,
+  "security": null,
+  "log": {
+    "summary": {
+      "overall_assessment": "",
+      "incident_severity": "CRITICAL",
+      "key_observations": [
+        {
+          "timestamp_range": "2025-09-02T15:10:01,101"
+        },
+        {
+          "timestamp_range": "2025-09-02T15:10:05,210"
+        }
+      ],
+      "forward_to_security": [],
+      "time_window": {
+        "start": "",
+        "end": ""
+      },
+      "missing_context": []
+    },
+    "signals": {
+      "top_errors": [
+        {
+          "timestamp_range": "2025-09-02T15:10:05,210"
+        }
+      ]
+    },
+    "findings": [],
+    "next_steps": [],
+    "suggested_queries": []
+  }
+}

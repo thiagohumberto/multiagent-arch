@@ -1,0 +1,412 @@
+{
+  "case_id": "case6",
+  "models": {
+    "code": "openai/gpt-5",
+    "security": "openai/gpt-5",
+    "log": "openai/gpt-5"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "Implementação simples e funcional de uma CLI de notas com armazenamento em arquivo texto. Há alguns problemas de corretude (desserialização do título, trimming que pode corromper dados, critério de remoção frágil) e pontos de confiabilidade/manutenção que valem ajustes pequenos. Recomenda-se melhorar testabilidade e robustez de I/O.",
+      "risk_level": "MEDIUM",
+      "key_improvements": [
+        "Corrigir parse do título (falta de unescape) para garantir round-trip fiel dos dados",
+        "Evitar trim da linha inteira em loadAll para não perder espaços finais de conteúdo",
+        "Aperfeiçoar critério de remoção para comparar o id exatamente (não por prefixo de linha)",
+        "Tornar save resiliente a IOException ao ajustar permissões (não falhar a operação bem-sucedida)",
+        "Melhorar nome/método splitEscaped ou removê-lo se não tratar escape de fato",
+        "Tornar operações de escrita/remoção mais atômicas (temp + move)",
+        "Encaminhar tópicos de segurança ao SecurityReviewAgent: permissões/ACL cross-plataforma, armazenamento em texto plano, concorrência/locking no arquivo"
+      ]
+    },
+    "findings": [
+      {
+        "id": "F001",
+        "title": "Título não é 'unescaped' na desserialização (perda de informação)",
+        "category": "BUG",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 63,
+          "line_end": 68,
+          "snippet": "public static Note parse(String line) {\n  String[] parts = splitEscaped(line, '|');\n  if (parts.length < 4) throw new IllegalArgumentException(\"linha inválida: \" + line);\n  return new Note(parts[0], parts[2], unescape(parts[3]), LocalDateTime.parse(parts[1]));\n}"
+        },
+        "description": "O método parse aplica unescape apenas ao conteúdo (parts[3]) e não ao título (parts[2]), apesar de o título ser escapado na serialização. Títulos que contiverem '|' serão armazenados como U+001F e não restaurados corretamente.",
+        "why_it_matters": "Quebra o round-trip de dados (serialize -> parse) e exibe títulos incorretos ao listar/buscar.",
+        "recommendation": "Aplicar unescape ao título na desserialização.",
+        "example_fix": "return new Note(parts[0], unescape(parts[2]), unescape(parts[3]), LocalDateTime.parse(parts[1]));",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/time/LocalDateTime.html",
+          "https://docs.oracle.com/javase/8/docs/api/java/lang/String.html#replace-char-char-"
+        ]
+      },
+      {
+        "id": "F002",
+        "title": "Trim da linha completa em loadAll pode alterar dados",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 82,
+          "line_end": 92,
+          "snippet": "for (String l : lines) {\n  l = l.trim(); if (l.isEmpty() || l.startsWith(\"#\")) continue;\n  try { out.add(Note.parse(l)); }\n  catch (Exception e) { System.err.println(\"Ignorando linha corrompida: \" + e.getMessage()); }\n}"
+        },
+        "description": "Ao usar trim() antes do parse, espaços à direita (ou à esquerda) no título/conteúdo podem ser perdidos, corrompendo os dados originais. Além disso, linhas de comentário com indentação não são reconhecidas como comentário.",
+        "why_it_matters": "Perda de dados e comportamento inesperado em casos onde espaços são significativos.",
+        "recommendation": "Não modifique a linha antes do parse. Use checagem de blank separadamente e verifique comentário sem alterar a linha.",
+        "example_fix": "for (String l : lines) {\n  if (l.trim().isEmpty() || l.startsWith(\"#\")) continue;\n  try { out.add(Note.parse(l)); } catch (Exception e) { System.err.println(\"Ignorando linha corrompida: \" + e.getMessage()); }\n}",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/lang/String.html#trim--"
+        ]
+      },
+      {
+        "id": "F003",
+        "title": "Remoção baseada em startsWith pode remover linhas incorretas",
+        "category": "BUG",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 109,
+          "line_end": 120,
+          "snippet": "for (String l = br.readLine(); l != null; l = br.readLine()) {\n  if (l.startsWith(id + \"|\")) { removed = true; continue; }\n  kept.add(l);\n}"
+        },
+        "description": "Comparar a linha com startsWith(id + \"|\") depende do formato textual e pode falhar em casos extremos (ex.: linhas corrompidas ou formatos futuros).",
+        "why_it_matters": "Pode excluir registros errados ou deixar de excluir o correto em arquivos com linhas incomuns/corrompidas.",
+        "recommendation": "Extrair o id do início da linha até o primeiro separador '|' e comparar por igualdade com o id informado.",
+        "example_fix": "int p = l.indexOf('|');\nString lid = p >= 0 ? l.substring(0, p) : \"\";\nif (lid.equals(id)) { removed = true; continue; }",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/lang/String.html#indexOf-int-",
+          "https://docs.oracle.com/javase/8/docs/api/java/lang/String.html#substring-int-int-"
+        ]
+      },
+      {
+        "id": "F004",
+        "title": "Ajuste de permissões em save só captura UnsupportedOperationException",
+        "category": "RELIABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 96,
+          "line_end": 105,
+          "snippet": "if (!existed) {\n  try {\n    Set<PosixFilePermission> perms = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);\n    Files.setPosixFilePermissions(dbPath, perms);\n  } catch (UnsupportedOperationException ignored) { }\n}"
+        },
+        "description": "Se Files.setPosixFilePermissions lançar IOException (ex.: FS suporta POSIX mas falha no set), a operação de save pode acabar falhando sem necessidade.",
+        "why_it_matters": "Falhas não críticas de permissão podem impedir o salvamento da nota já escrita.",
+        "recommendation": "Capturar também IOException e apenas logar (não falhar a operação principal).",
+        "example_fix": "} catch (UnsupportedOperationException | IOException e) { System.err.println(\"Não foi possível ajustar permissões do arquivo: \" + e.getMessage()); }",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/nio/file/Files.html#setPosixFilePermissions-java.nio.file.Path-java.util.Set-"
+        ]
+      },
+      {
+        "id": "F005",
+        "title": "Nome do método splitEscaped é enganoso e implementação não trata escape",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 74,
+          "line_end": 81,
+          "snippet": "private static String[] splitEscaped(String s, char sep) {\n  List<String> out = new ArrayList<>(); StringBuilder cur = new StringBuilder();\n  for (int i = 0; i < s.length(); i++) {\n    char ch = s.charAt(i);\n    if (ch == sep) { out.add(cur.toString()); cur.setLength(0); }\n    else { cur.append(ch); }\n  }\n  out.add(cur.toString());\n  return out.toArray(new String[0]);\n}"
+        },
+        "description": "O método não lida com caracteres de escape, apenas divide no separador. Como o escape real substitui '|' por U+001F, um split simples é suficiente, mas o nome sugere um comportamento que não existe.",
+        "why_it_matters": "Pode confundir futuros mantenedores e induzir a bugs se alguém confiar na semântica implícita.",
+        "recommendation": "Renomear para splitSimple ou remover e usar String.split com Pattern.quote, ou documentar claramente que não trata escapes.",
+        "example_fix": "// Renomear para splitSimple ou documentar\n",
+        "references": []
+      },
+      {
+        "id": "F006",
+        "title": "Carregamento de arquivo inteiro em memória (readAllLines) pode escalar mal",
+        "category": "PERFORMANCE",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 82,
+          "line_end": 92,
+          "snippet": "List<String> lines = Files.readAllLines(dbPath, StandardCharsets.UTF_8);\nList<Note> out = new ArrayList<>();\nfor (String l : lines) { ... }"
+        },
+        "description": "Para bases maiores, ler o arquivo inteiro pode impactar memória e latência.",
+        "why_it_matters": "Escalabilidade e responsividade da CLI.",
+        "recommendation": "Usar streaming (Files.lines) e processar iterativamente, ou um BufferedReader diretamente, como já feito em delete.",
+        "example_fix": "try (Stream<String> stream = Files.lines(dbPath, StandardCharsets.UTF_8)) {\n  stream.filter(...).map(...).forEach(out::add);\n}",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/nio/file/Files.html#lines-java.nio.file.Path-"
+        ]
+      },
+      {
+        "id": "F007",
+        "title": "Operações de escrita/remoção não são atômicas",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 93,
+          "line_end": 121,
+          "snippet": "save: Files.write(... APPEND/CREATE)\ndelete: Files.write(... TRUNCATE_EXISTING, CREATE)"
+        },
+        "description": "Interrupções ou concorrência entre processos podem deixar o arquivo em estado inconsistente.",
+        "why_it_matters": "Integridade do armazenamento em caso de falhas ou execuções concorrentes.",
+        "recommendation": "Escrever em arquivo temporário e mover com ATOMIC_MOVE quando suportado; considerar locking de arquivo para exclusividade.",
+        "example_fix": "Path tmp = Files.createTempFile(dbPath.getParent(), \".notes\", \".tmp\");\n// escrever tmp\nFiles.move(tmp, dbPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/nio/file/Files.html#move-java.nio.file.Path-java.nio.file.Path-java.nio.file.CopyOption...-"
+        ]
+      },
+      {
+        "id": "F008",
+        "title": "Testabilidade limitada por dependências de tempo e id",
+        "category": "TESTING",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 52,
+          "line_end": 60,
+          "snippet": "public static Note create(String title, String content) {\n  String id = UUID.randomUUID().toString().split(\"-\")[0];\n  return new Note(id, title, content, LocalDateTime.now());\n}"
+        },
+        "description": "Uso direto de LocalDateTime.now e UUID.randomUUID dificulta testes determinísticos.",
+        "why_it_matters": "Testes previsíveis e reprodutíveis.",
+        "recommendation": "Injetar Clock e um fornecedor de IDs (Supplier<String>) ou permitir sobrecargas para testes.",
+        "example_fix": "NoteFactory com Clock e Supplier<String>; ou create(String, String, Clock, Supplier<String>).",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/time/Clock.html"
+        ]
+      }
+    ],
+    "tests": {
+      "missing_tests": [
+        "Round-trip serialize/parse para título e conteúdo contendo '|' (garantir unescape de ambos)",
+        "Persistência de espaços finais no conteúdo (sem perda por trim)",
+        "Remoção de nota com id que é prefixo de outro id (garantir match exato)",
+        "Comportamento com linhas corrompidas ou comentários (não quebrar loadAll)",
+        "Ordenação por createdAt desc em list",
+        "Busca case-insensitive e caso sem resultados",
+        "Falha ao ajustar permissões em save não interrompe operação"
+      ],
+      "suggested_cases": [
+        "- Dado Note(title=\"A|B\", content=\"C|D\"), após save/load deve manter exatamente os valores originais",
+        "- Linha com conteúdo terminando com espaço deve ser preservada após loadAll",
+        "- Arquivo contendo linha corrompida deve ser ignorado com log e demais linhas carregadas",
+        "- delete não remove registro quando id informado é apenas prefixo",
+        "- list retorna em ordem decrescente de createdAt",
+        "- find não retorna resultados quando termo não encontrado e exibe \"(sem resultados)\"",
+        "- Em ambiente com UnsupportedOperationException/IOException em setPosixFilePermissions, add deve concluir com log"
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- a/input_code\n+++ b/input_code\n@@\n   public static Note parse(String line) {\n     String[] parts = splitEscaped(line, '|');\n     if (parts.length < 4) throw new IllegalArgumentException(\"linha inválida: \" + line);\n-    return new Note(parts[0], parts[2], unescape(parts[3]), LocalDateTime.parse(parts[1]));\n+    return new Note(parts[0], unescape(parts[2]), unescape(parts[3]), LocalDateTime.parse(parts[1]));\n   }\n@@\n   public List<Note> loadAll() throws IOException {\n     if (!Files.exists(dbPath)) return Collections.emptyList();\n     List<String> lines = Files.readAllLines(dbPath, StandardCharsets.UTF_8);\n     List<Note> out = new ArrayList<>();\n     for (String l : lines) {\n-      l = l.trim(); if (l.isEmpty() || l.startsWith(\"#\")) continue;\n+      if (l.trim().isEmpty() || l.startsWith(\"#\")) continue;\n       try { out.add(Note.parse(l)); }\n       catch (Exception e) { System.err.println(\"Ignorando linha corrompida: \" + e.getMessage()); }\n     }\n     return out;\n   }\n@@\n   public void save(Note n) throws IOException {\n     boolean existed = Files.exists(dbPath);\n     Files.write(dbPath, Collections.singletonList(n.serialize()), StandardCharsets.UTF_8,\n       existed ? StandardOpenOption.APPEND : StandardOpenOption.CREATE);\n     if (!existed) {\n       try {\n         Set<PosixFilePermission> perms = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);\n         Files.setPosixFilePermissions(dbPath, perms);\n-      } catch (UnsupportedOperationException ignored) { }\n+      } catch (UnsupportedOperationException | IOException e) {\n+        System.err.println(\"Não foi possível ajustar permissões do arquivo: \" + e.getMessage());\n+      }\n     }\n   }\n@@\n   public boolean delete(String id) throws IOException {\n     if (!Files.exists(dbPath)) return false;\n     List<String> kept = new ArrayList<>(); boolean removed = false;\n     try (BufferedReader br = Files.newBufferedReader(dbPath, StandardCharsets.UTF_8)) {\n-      for (String l = br.readLine(); l != null; l = br.readLine()) {\n-        if (l.startsWith(id + \"|\")) { removed = true; continue; }\n-        kept.add(l);\n-      }\n+      for (String l = br.readLine(); l != null; l = br.readLine()) {\n+        int p = l.indexOf('|');\n+        String lid = p >= 0 ? l.substring(0, p) : \"\";\n+        if (lid.equals(id)) { removed = true; continue; }\n+        kept.add(l);\n+      }\n     }\n     Files.write(dbPath, kept, StandardCharsets.UTF_8, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.CREATE);\n     return removed;\n   }\n"
+    }
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "CLI local que grava notas em arquivo texto no home do usuário. Principais riscos: permissões inseguras/raça na criação do arquivo (expondo conteúdo a outros usuários), ausência de criptografia em repouso, injeção por quebras de linha (quebra do formato do arquivo) e injeção de sequências de escape de terminal ao imprimir. Há também risco de follow de symlink para gravação em arquivo inesperado.",
+      "overall_risk": "HIGH",
+      "threat_areas": [
+        "MISCONFIG",
+        "INFO_DISCLOSURE",
+        "INJECTION",
+        "CRYPTO",
+        "PATH_TRAVERSAL"
+      ],
+      "key_improvements": [
+        "Criar o arquivo de banco com permissões restritivas (0600) desde o início, evitando janela de exposição e tratando ambientes não-POSIX de forma segura",
+        "Evitar seguir symlinks para o caminho do banco e usar criação atômica/segura (CREATE_NEW) ao inicializar o arquivo",
+        "Escapar/normalizar quebras de linha em título/conteúdo para impedir injeção de linhas e corrupção do formato",
+        "Sanitizar saída para o terminal removendo caracteres de controle/ANSI para mitigar terminal escape injection",
+        "Oferecer criptografia em repouso (ex.: chave no keystore do SO ou senha do usuário) para proteger notas sensíveis"
+      ]
+    },
+    "findings": [
+      {
+        "id": "S001",
+        "title": "Criação de arquivo com permissões potencialmente inseguras e janela de exposição (umask/TOCTOU)",
+        "category": "MISCONFIG",
+        "severity": "HIGH",
+        "cwe": "CWE-276: Incorrect Default Permissions; CWE-732: Incorrect Permission Assignment for Critical Resource",
+        "owasp": "A05:2021 - Security Misconfiguration",
+        "location": {
+          "file": "input_code",
+          "line_start": 94,
+          "line_end": 105,
+          "snippet": "Files.write(dbPath, Collections.singletonList(n.serialize()), StandardCharsets.UTF_8,\n  existed ? StandardOpenOption.APPEND : StandardOpenOption.CREATE);\nif (!existed) {\n  try {\n    Set<PosixFilePermission> perms = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);\n    Files.setPosixFilePermissions(dbPath, perms);\n  } catch (UnsupportedOperationException ignored) { }\n}"
+        },
+        "affected_components": [
+          "Armazenamento em arquivo ~/.notes-db.txt"
+        ],
+        "exposure": "INTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "O arquivo é criado com as permissões padrão do sistema (influenciadas pelo umask) e só depois tenta-se ajustar para 0600. Isso pode deixar o arquivo momentaneamente legível por outros usuários (janela de exposição) ou permanentemente, se o ajuste falhar (IOException) ou não for suportado (Windows), pois a exceção UnsupportedOperationException é ignorada. Em muitos sistemas POSIX, o umask padrão (022/002) resulta em 0644/0664, expondo o conteúdo das notas.",
+        "exploit_scenario": "Em um host multiusuário com umask 022, outro usuário pode ler ~/.notes-db.txt entre a criação e o ajuste de permissões, ou se o ajuste falhar, ler permanentemente todo o conteúdo das notas.",
+        "recommendation": "Crie o arquivo com permissões restritivas desde o início (0600) usando PosixFilePermissions.asFileAttribute em Files.createFile quando suportado, trate FileAlreadyExistsException, e evite depender de ajuste posterior. Em ambientes não-POSIX, documente e valide ACLs, e nunca ignore IOException ao ajustar permissões.",
+        "example_fix": "if (!Files.exists(dbPath)) {\n  try {\n    Set<PosixFilePermission> perms = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);\n    Files.createFile(dbPath, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(perms));\n  } catch (UnsupportedOperationException e) {\n    try { Files.createFile(dbPath); } catch (FileAlreadyExistsException ignore) {}\n  } catch (FileAlreadyExistsException ignore) {}\n}\nFiles.write(dbPath, Collections.singletonList(n.serialize()), StandardCharsets.UTF_8, StandardOpenOption.APPEND);",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/276.html",
+          "https://cwe.mitre.org/data/definitions/732.html",
+          "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/",
+          "https://docs.oracle.com/javase/8/docs/api/java/nio/file/attribute/PosixFilePermissions.html"
+        ]
+      },
+      {
+        "id": "S002",
+        "title": "Injeção por quebra de linha em título/conteúdo permite corromper o formato do arquivo",
+        "category": "INJECTION",
+        "severity": "MEDIUM",
+        "cwe": "CWE-116: Improper Encoding or Escaping of Output",
+        "owasp": "A03:2021 - Injection",
+        "location": {
+          "file": "input_code",
+          "line_start": 61,
+          "line_end": 72,
+          "snippet": "public String serialize() {\n  return String.join(\"|\",\n    id,\n    createdAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),\n    escape(title),\n    escape(content)\n  );\n}\n\nprivate static String escape(String s) { return s.replace(\"|\", \"\\u001F\"); }"
+        },
+        "affected_components": [
+          "Persistência/serialização das notas"
+        ],
+        "exposure": "INTERNAL",
+        "likelihood": "HIGH",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "O escape atual substitui apenas o caractere '|'. Caracteres de nova linha (\\n/\\r) não são escapados, permitindo que conteúdo controlado que contenha quebras de linha seja gravado como múltiplas linhas no arquivo. Isso pode quebrar o parser, forjar registros e interferir com operações como delete/list.",
+        "exploit_scenario": "Um conteúdo contendo \"\\n<id>|...\" injeta uma nova entrada falsa no arquivo, potencialmente induzindo remoções ou listagens indevidas.",
+        "recommendation": "Escapar explicitamente \\n e \\r na serialização e reverter no unescape. Alternativamente, use um formato robusto (ex.: JSONL com escaping adequado ou base64 do payload).",
+        "example_fix": "private static String escape(String s) { return s.replace(\"|\",\"\\u001F\").replace(\"\\n\",\"\\u001E\").replace(\"\\r\",\"\\u001D\"); }\nprivate static String unescape(String s) { return s.replace(\"\\u001D\",\"\\r\").replace(\"\\u001E\",\"\\n\").replace(\"\\u001F\",\"|\"); }",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/116.html"
+        ]
+      },
+      {
+        "id": "S003",
+        "title": "Terminal escape injection ao imprimir títulos/conteúdos no console",
+        "category": "INJECTION",
+        "severity": "LOW",
+        "cwe": "CWE-150: Improper Neutralization of Escape, Meta, or Control Sequences",
+        "owasp": "A03:2021 - Injection",
+        "location": {
+          "file": "input_code",
+          "line_start": 39,
+          "line_end": 46,
+          "snippet": "private static String render(Note n) {\n  String when = n.createdAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);\n  String preview = n.content.length() > 60 ? n.content.substring(0, 57) + \"...\" : n.content;\n  return String.format(\"[%s] %s | %s | %s\", n.id, when, n.title, preview);\n}"
+        },
+        "affected_components": [
+          "Saída de terminal (list/find)"
+        ],
+        "exposure": "INTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "LOW",
+        "risk_rating": "LOW",
+        "description": "Sequências de controle ANSI em título/conteúdo são impressas sem sanitização, permitindo manipular a saída do terminal (ex.: ocultar texto, mudar cores, injetar caracteres), o que pode induzir erro no operador ou mascarar informações.",
+        "exploit_scenario": "Uma nota com título contendo '\\u001B[2J' limpa a tela ao listar, ocultando saídas anteriores.",
+        "recommendation": "Sanitizar a saída removendo caracteres de controle/ANSI antes de imprimir, ou usar biblioteca que neutralize sequences (p.ex., remover \\p{Cntrl}, ou regex específica para CSI).",
+        "example_fix": "private static String sanitizeForTerminal(String s) { return s.replaceAll(\"\\\\p{Cntrl}\", \"\"); }\n// Ao renderizar\nString safeTitle = sanitizeForTerminal(n.title);\nString safePreview = sanitizeForTerminal(preview);\nreturn String.format(\"[%s] %s | %s | %s\", n.id, when, safeTitle, safePreview);",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/150.html"
+        ]
+      },
+      {
+        "id": "S004",
+        "title": "Follow de symlink pode direcionar escrita para arquivo inesperado",
+        "category": "PATH_TRAVERSAL",
+        "severity": "MEDIUM",
+        "cwe": "CWE-59: Improper Link Resolution Before File Access ('Link Following')",
+        "owasp": "A05:2021 - Security Misconfiguration",
+        "location": {
+          "file": "input_code",
+          "line_start": 92,
+          "line_end": 99,
+          "snippet": "public void save(Note n) throws IOException {\n  boolean existed = Files.exists(dbPath);\n  Files.write(dbPath, Collections.singletonList(n.serialize()), StandardCharsets.UTF_8,\n    existed ? StandardOpenOption.APPEND : StandardOpenOption.CREATE);\n  if (!existed) {\n    try { ... }"
+        },
+        "affected_components": [
+          "Persistência em ~/.notes-db.txt"
+        ],
+        "exposure": "INTERNAL",
+        "likelihood": "LOW",
+        "impact": "HIGH",
+        "risk_rating": "MEDIUM",
+        "description": "A operação de escrita segue symlinks por padrão. Se um atacante conseguir posicionar um symlink em ~/.notes-db.txt (ou influenciar user.home), a aplicação pode gravar/append em um arquivo diferente (p.ex., dotfiles), causando corrupção ou potencial execução indireta (ex.: injeção em .bashrc).",
+        "exploit_scenario": "Em um ambiente mal configurado onde outro usuário pode escrever no diretório home da vítima, um symlink ~/.notes-db.txt -> ~/.bashrc faz com que o comando add injete conteúdo no .bashrc.",
+        "recommendation": "Recusar operar quando o caminho for um symlink (Files.isSymbolicLink) e criar o arquivo com CREATE_NEW + permissões seguras. Validar que o caminho resolvido está dentro do diretório esperado.",
+        "example_fix": "if (Files.exists(dbPath) && Files.isSymbolicLink(dbPath)) {\n  throw new IOException(\"dbPath is a symlink - refusing to write\");\n}\n// criar com CREATE_NEW e perms seguras quando não existir",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/59.html"
+        ]
+      },
+      {
+        "id": "S005",
+        "title": "Sem criptografia em repouso para notas potencialmente sensíveis",
+        "category": "CRYPTO",
+        "severity": "MEDIUM",
+        "cwe": "CWE-311: Missing Encryption of Sensitive Data",
+        "owasp": "A02:2021 - Cryptographic Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 1,
+          "line_end": 999,
+          "snippet": "Notas armazenadas em texto plano em ~/.notes-db.txt sem criptografia."
+        },
+        "affected_components": [
+          "Armazenamento local de notas"
+        ],
+        "exposure": "INTERNAL",
+        "likelihood": "HIGH",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "As notas são armazenadas em texto plano. Em caso de acesso indevido ao sistema de arquivos (outro usuário, backup/replicação, malware), o conteúdo é imediatamente legível.",
+        "exploit_scenario": "Um backup em nuvem do diretório home expõe o arquivo de notas em texto claro a qualquer pessoa com acesso ao backup.",
+        "recommendation": "Implementar criptografia em repouso: p.ex., AEAD (AES-GCM/ChaCha20-Poly1305) com chave derivada de senha do usuário (PBKDF2/Argon2) ou integrada ao keystore do SO. Gerenciar rotação de chaves e sal/nonce únicos por registro.",
+        "example_fix": "Armazene cada linha como: base64(nonce || ciphertext || tag) e derive a chave com PBKDF2/Argon2 de uma senha fornecida pelo usuário. Use bibliotecas confiáveis (JCE) e parâmetros fortes.",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/311.html",
+          "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+        ]
+      }
+    ],
+    "tests": {
+      "security_tests_missing": [
+        "Garantir criação do arquivo com 0600 em POSIX e sem janela com permissões permissivas",
+        "Recusar operar quando ~/.notes-db.txt for symlink",
+        "Escapar e restaurar corretamente \\n/\\r no título/conteúdo (sem quebra do formato)",
+        "Sanitização de caracteres de controle/ANSI na saída do terminal",
+        "Opção/fluxo de criptografia em repouso: gravação/leitura com senha correta e falha com senha incorreta"
+      ],
+      "suggested_cases": [
+        {
+          "name": "Arquivo criado com permissões restritas (0600) desde o início",
+          "type": "security",
+          "notes": "Em SO POSIX, verificar via Files.getPosixFilePermissions que apenas OWNER_READ/OWNER_WRITE estão presentes."
+        },
+        {
+          "name": "Recusa de escrita quando caminho é symlink",
+          "type": "security",
+          "notes": "Criar symlink para outro arquivo e validar que save lança exceção e não escreve."
+        },
+        {
+          "name": "Escapar quebras de linha em conteúdo",
+          "type": "security",
+          "notes": "Conteúdo com \\n e \\r deve round-tripar sem criar linhas extras no arquivo."
+        },
+        {
+          "name": "Sanitização de saída",
+          "type": "security",
+          "notes": "Título com '\\u001B[2J' não deve limpar a tela após list/find; caracteres de controle removidos."
+        },
+        {
+          "name": "Criptografia em repouso",
+          "type": "security",
+          "notes": "Verificar que o arquivo on-disk é indecifrável sem a chave/senha; decriptação falha com senha errada."
+        }
+      ],
+      "tooling": [
+        "SpotBugs + FindSecBugs (regras de manipulação de arquivos, permissões, APIs inseguras)",
+        "Semgrep (rules Java para permissões de arquivos e manipulação de caminhos/symlinks)"
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- a/input_code\n+++ b/input_code\n@@\n package com.example.notes;\n \n import java.io.*;\n import java.nio.charset.StandardCharsets;\n import java.nio.file.*;\n import java.nio.file.attribute.PosixFilePermission;\n+import java.nio.file.attribute.PosixFilePermissions;\n import java.time.*;\n import java.time.format.DateTimeFormatter;\n import java.util.*;\n \n public class NotesApp {\n@@\n   private static String render(Note n) {\n     String when = n.createdAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);\n     String preview = n.content.length() > 60 ? n.content.substring(0, 57) + \"...\" : n.content;\n-    return String.format(\"[%s] %s | %s | %s\", n.id, when, n.title, preview);\n+    String safeTitle = sanitizeForTerminal(n.title);\n+    String safePreview = sanitizeForTerminal(preview);\n+    return String.format(\"[%s] %s | %s | %s\", n.id, when, safeTitle, safePreview);\n   }\n+\n+  private static String sanitizeForTerminal(String s) {\n+    // Remove caracteres de controle/ANSI para evitar terminal escape injection\n+    return s.replaceAll(\"\\\\p{Cntrl}\", \"\");\n+  }\n }\n@@\n   public static Note parse(String line) {\n     String[] parts = splitEscaped(line, '|');\n     if (parts.length < 4) throw new IllegalArgumentException(\"linha inválida: \" + line);\n-    return new Note(parts[0], parts[2], unescape(parts[3]), LocalDateTime.parse(parts[1]));\n+    return new Note(parts[0], unescape(parts[2]), unescape(parts[3]), LocalDateTime.parse(parts[1]));\n   }\n@@\n   public String serialize() {\n     return String.join(\"|\",\n       id,\n       createdAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),\n       escape(title),\n       escape(content)\n     );\n   }\n \n-  private static String escape(String s) { return s.replace(\"|\", \"\\u001F\"); }\n-  private static String unescape(String s) { return s.replace(\"\\u001F\", \"|\"); }\n+  private static String escape(String s) {\n+    // Escapar separador e quebras de linha para evitar injeção de linhas\n+    return s.replace(\"|\", \"\\u001F\").replace(\"\\n\", \"\\u001E\").replace(\"\\r\", \"\\u001D\");\n+  }\n+  private static String unescape(String s) {\n+    return s.replace(\"\\u001D\", \"\\r\").replace(\"\\u001E\", \"\\n\").replace(\"\\u001F\", \"|\");\n+  }\n@@\n   public void save(Note n) throws IOException {\n-    boolean existed = Files.exists(dbPath);\n-    Files.write(dbPath, Collections.singletonList(n.serialize()), StandardCharsets.UTF_8,\n-      existed ? StandardOpenOption.APPEND : StandardOpenOption.CREATE);\n-    if (!existed) {\n-      try {\n-        Set<PosixFilePermission> perms = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);\n-        Files.setPosixFilePermissions(dbPath, perms);\n-      } catch (UnsupportedOperationException ignored) { }\n-    }\n+    boolean existed = Files.exists(dbPath);\n+    if (existed && Files.isSymbolicLink(dbPath)) {\n+      throw new IOException(\"dbPath is a symlink - refusing to write\");\n+    }\n+    if (!existed) {\n+      try {\n+        Set<PosixFilePermission> perms = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);\n+        Files.createFile(dbPath, PosixFilePermissions.asFileAttribute(perms));\n+      } catch (UnsupportedOperationException e) {\n+        try { Files.createFile(dbPath); } catch (FileAlreadyExistsException ignore) {}\n+      } catch (FileAlreadyExistsException ignore) {\n+        // arquivo criado por corrida; prosseguir\n+      }\n+    }\n+    Files.write(dbPath, Collections.singletonList(n.serialize()), StandardCharsets.UTF_8, StandardOpenOption.APPEND);\n   }\n*** End Patch\n"
+    }
+  },
+  "log": null
+}

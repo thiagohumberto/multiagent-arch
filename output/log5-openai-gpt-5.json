@@ -1,0 +1,195 @@
+{
+  "case_id": "log5",
+  "models": {
+    "code": "openai/gpt-5",
+    "security": "openai/gpt-5",
+    "log": "openai/gpt-5"
+  },
+  "review": null,
+  "security": null,
+  "log": {
+    "summary": {
+      "overall_assessment": "Execução curta com inicialização e desligamento limpos, porém com erros de processamento que geraram retry e envio para DLQ. Configuração incompleta levou a maxThreads=1 e houve pico de CPU (98%). Há sinais de gargalo pontual e falhas de lógica/arquivos ausentes.",
+      "incident_severity": "MEDIUM",
+      "key_observations": [
+        "Config: propriedade 'maxThreads' ausente, default=1",
+        "Erro de runtime: Division by zero em Calculator.java:88",
+        "FileNotFoundException para config/secret.key resultou em falha e envio para DLQ",
+        "CPU load atingiu 98% durante processamento",
+        "Uma tarefa levou 3.1s para executar (task id=201, após retry)"
+      ],
+      "forward_to_security": [
+        "Logs referenciam um arquivo de segredo 'config/secret.key' ausente; avaliar práticas de gestão de segredos e exposição de caminhos sensíveis nos logs."
+      ],
+      "time_window": {
+        "start": "2025-09-02 17:30:01,001",
+        "end": "2025-09-02 17:30:06,500"
+      },
+      "missing_context": [
+        "Ambiente (prod/stg/dev)",
+        "Comportamento esperado (serviço long-running vs job batch)",
+        "Configuração esperada de concorrência (valor correto de maxThreads)",
+        "Política de retries e replay da DLQ",
+        "Dependências externas envolvidas no processamento das tasks"
+      ]
+    },
+    "signals": {
+      "top_errors": [
+        {
+          "message": "Division by zero at Calculator.java:88",
+          "count": 1
+        },
+        {
+          "message": "FileNotFoundException: config/secret.key",
+          "count": 1
+        }
+      ],
+      "top_sources": [
+        {
+          "source": "Worker",
+          "count": 7
+        },
+        {
+          "source": "Main",
+          "count": 3
+        },
+        {
+          "source": "Config",
+          "count": 2
+        },
+        {
+          "source": "Metrics",
+          "count": 2
+        }
+      ],
+      "latency_stats_ms": {
+        "p50": 3100,
+        "p95": 3100,
+        "p99": 3100,
+        "max": 3100
+      },
+      "peaks": [
+        {
+          "timestamp": "2025-09-02 17:30:05,002",
+          "metric": "CPU load",
+          "value": "98%"
+        },
+        {
+          "timestamp": "2025-09-02 17:30:03,800",
+          "metric": "task_duration_ms",
+          "value": 3100,
+          "context": "task id=201"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "id": "L001",
+        "title": "Propriedade de concorrência ausente: maxThreads=1 (default)",
+        "category": "CONFIG",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "Config",
+          "timestamp_range": "2025-09-02 17:30:01,500"
+        },
+        "description": "A aplicação iniciou com a propriedade 'maxThreads' ausente e adotou o valor padrão de 1, limitando a concorrência do processamento.",
+        "why_it_matters": "Concorrência restrita pode reduzir throughput e aumentar latências sob carga. Em conjunto com CPU alta, isso indica possível gargalo.",
+        "recommendation": "Definir explicitamente 'maxThreads' conforme a carga esperada e recursos disponíveis. Validar configuração em todos os ambientes antes do deploy.",
+        "example_evidence": "WARN  [Config] Missing property 'maxThreads', using default=1",
+        "references": []
+      },
+      {
+        "id": "L002",
+        "title": "Erro de execução: Division by zero em Calculator.java:88",
+        "category": "ERROR",
+        "severity": "HIGH",
+        "location": {
+          "source": "Worker",
+          "timestamp_range": "2025-09-02 17:30:02,900/2025-09-02 17:30:03,200"
+        },
+        "description": "O processamento da task id=201 falhou com 'Division by zero', gerando retry e aumento do tempo total de execução.",
+        "why_it_matters": "Exceções em produção causam retries, aumentam latência e podem gerar acúmulo em filas ou DLQ.",
+        "recommendation": "Tratar divisor zero no Calculator.java:88 e/ou validar entradas antes do cálculo. Adicionar testes cobrindo divisor zero.",
+        "example_evidence": "ERROR [Worker] Division by zero at Calculator.java:88",
+        "references": []
+      },
+      {
+        "id": "L003",
+        "title": "Arquivo requerido ausente: config/secret.key causando falha e DLQ",
+        "category": "CONFIG",
+        "severity": "HIGH",
+        "location": {
+          "source": "Worker",
+          "timestamp_range": "2025-09-02 17:30:04,200/2025-09-02 17:30:05,500"
+        },
+        "description": "Durante o processamento da task id=202, a aplicação não encontrou o arquivo 'config/secret.key', ocasionando erro e envio da mensagem para a dead-letter queue.",
+        "why_it_matters": "Ausência de dependências de configuração interrompe o fluxo de processamento e gera perdas de throughput e retrabalho via DLQ.",
+        "recommendation": "Garantir a disponibilização e o caminho correto do arquivo requerido ou ajustar a configuração para a fonte adequada. Validar a presença em tempo de startup.",
+        "example_evidence": "ERROR [Worker] FileNotFoundException: config/secret.key",
+        "references": []
+      },
+      {
+        "id": "L004",
+        "title": "Pico de CPU (98%) durante processamento",
+        "category": "PERFORMANCE",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "Metrics",
+          "timestamp_range": "2025-09-02 17:30:05,002"
+        },
+        "description": "Métrica de CPU reportou 98% de utilização enquanto tarefas eram processadas.",
+        "why_it_matters": "CPU perto da saturação pode levar a aumento de latências, filas e instabilidade sob carga adicional.",
+        "recommendation": "Inspecionar hotspots de CPU no fluxo de processamento (ex.: rotinas de cálculo) e ajustar concorrência/capacidade conforme necessário. Monitorar e alertar para CPU acima de limiares.",
+        "example_evidence": "INFO  [Metrics] CPU load = 98%",
+        "references": []
+      },
+      {
+        "id": "L005",
+        "title": "Execução curta com desligamento imediato",
+        "category": "AVAILABILITY",
+        "severity": "LOW",
+        "location": {
+          "source": "Main",
+          "timestamp_range": "2025-09-02 17:30:01,001/2025-09-02 17:30:06,500"
+        },
+        "description": "A aplicação iniciou e finalizou em ~5,5s após processar poucas tasks.",
+        "why_it_matters": "Se o serviço deveria ser long-running, isso indica ciclo de vida anômalo; se for job batch, é esperado. Falta contexto para concluir.",
+        "recommendation": "Confirmar o modelo operacional (serviço vs batch) e ajustar supervisão (liveness/readiness ou agendamento) conforme o caso.",
+        "example_evidence": "INFO  [Main] Application starting... / Application shutting down... / Cleanup complete",
+        "references": []
+      },
+      {
+        "id": "L006",
+        "title": "Sinais de observabilidade limitados para latência e DLQ",
+        "category": "OBSERVABILITY",
+        "severity": "LOW",
+        "location": {
+          "source": "Worker",
+          "timestamp_range": "2025-09-02 17:30:02,500/2025-09-02 17:30:05,500"
+        },
+        "description": "Há apenas um log de duração por task e nenhum contador/medida agregada de DLQ ou distribuição de latências.",
+        "why_it_matters": "Sem métricas agregadas, fica difícil detectar regressões de performance e crescimento de DLQ de forma proativa.",
+        "recommendation": "Emitir métricas por task (contagem, sucesso/falha, duração p50/p95/p99) e métricas de DLQ (taxa de ingresso, tamanho).",
+        "example_evidence": "WARN  [Worker] Task id=201 took 3.1s to execute / Task id=202 failed, moving to dead-letter queue",
+        "references": []
+      }
+    ],
+    "next_steps": [
+      "Corrigir o erro de divisão por zero no Calculator.java:88 e adicionar validação de entradas.",
+      "Provisionar/configurar corretamente o recurso requerido em 'config/secret.key' ou ajustar o caminho/fonte configurada. Validar em startup.",
+      "Definir e aplicar 'maxThreads' adequado à carga. Reexecutar teste para observar impacto em latência e CPU.",
+      "Investigar o hotspot de CPU durante o processamento das tasks e otimizar onde necessário.",
+      "Reprocessar a task id=202 a partir da DLQ após corrigir a dependência ausente.",
+      "Instrumentar métricas de latência (p50/p95/p99) e de DLQ (tamanho e taxa), com alertas para thresholds (ex.: CPU > 90%, DLQ crescendo).",
+      "Confirmar se a execução curta é comportamento esperado (job batch). Caso contrário, revisar mecanismo de supervisão e ciclo de vida."
+    ],
+    "suggested_queries": [
+      "Contagem de erros por mensagem no intervalo: SELECT error_message, COUNT(*) FROM logs WHERE level='ERROR' AND timestamp BETWEEN '2025-09-02 17:30:01' AND '2025-09-02 17:30:06' GROUP BY error_message;",
+      "Distribuição de duração por task: PARSE duration_ms de logs 'took Xs' e calcular p50/p95/p99;",
+      "Série temporal de CPU: SELECT timestamp, cpu_load FROM metrics WHERE timestamp BETWEEN '2025-09-02 17:30:00' AND '2025-09-02 17:30:07' ORDER BY timestamp;",
+      "DLQ: contar mensagens enviadas por minuto: SELECT date_trunc('minute', timestamp) AS minute, COUNT(*) FROM logs WHERE message LIKE '%dead-letter queue%' GROUP BY minute ORDER BY minute;",
+      "Verificar presença de 'maxThreads' em todos os pods/nós: SEARCH level='WARN' AND message:'Missing property \\u0027maxThreads\\u0027'",
+      "Listar tasks com retry: SEARCH source='Worker' AND message:'Retrying task id='"
+    ]
+  }
+}

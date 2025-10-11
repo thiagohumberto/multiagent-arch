@@ -1,0 +1,53 @@
+{
+  "case_id": "case5",
+  "models": {
+    "code": "ollama_chat/gemma3:1b",
+    "security": "ollama/gemma3:1b",
+    "log": "ollama_chat/gemma3:1b"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "A resposta do CodeReviewAgent não pôde ser parseada como JSON.",
+      "risk_level": "HIGH",
+      "key_improvements": [
+        "Garantir que a saída do CodeReviewAgent esteja em JSON válido, sem markdown."
+      ]
+    },
+    "raw_response": "```json\n{\n  \"summary\": {\n    \"overall_assessment\": \"O código Java apresenta problemas de legibilidade, manutenibilidade e potencial de erros. A utilização de `DriverManager` pode ser problemática em um contexto de desenvolvimento. A lógica de seleção de dados é simples, mas pode ser otimizada. A utilização de `ResultSet` é um pouco redundante. A falta de tratamento de exceções pode levar a erros inesperados.\",\n    \"risk_level\": \"MEDIUM\",\n    \"key_improvements\": [\n      \"Refactor o código para melhorar a legibilidade e a manutenibilidade.\",\n      \"Utilizar um ORM (Object-Relational Mapper) para simplificar a interação com o banco de dados.\",\n      \"Implementar tratamento de exceções robusto para evitar erros inesperados.\",\n      \"Otimizar a consulta SQL para melhorar o desempenho.\",\n      \"Considerar a utilização de um `ResultSet` mais eficiente, evitando a necessidade de `next()` repetidamente.\"\n    ]\n  },\n  \"findings\": [\n    {\n      \"id\": \"F002\",\n      \"title\": \"Legibilidade\",\n      \"category\": \"READABILITY\",\n      \"severity\": \"LOW\",\n      \"location\": {\n        \"file\": \"input_code\",\n        \"line_start\": 0,\n        \"line_end\": 10,\n        \"snippet\": \"import java.sql.*;\\r\\n\\r\\npublic class CaseSimpleA {\\r\\n  public static void main(String[] args) throws Exception {\\r\\n    String name = args.length > 0 ? args[0] : null;\\r\\n    int n = Integer.parseInt(args.length > 1 ? args[1] : \\\"0\\\");  \\r\\n    int ratio = 100 / n;                                        \\r\\n\\r\\n    Connection c = DriverManager.getConnection(\\\"jdbc:sqlite:app.db\\\");\\r\\n    Statement st = c.createStatement();                         \\r\\n\\r\\n    String sql = \\\"SELECT id FROM users WHERE name='\\\" + name + \\\"'\\\";\\r\\n    ResultSet rs = st.executeQuery(sql);\\r\\n    System.out.println(\\\"exists=\\\" + rs.next());\\r\\n\\r\\n    System.out.println(\\\"len=\\\" + name.length());                  \\r\\n\\r\\n    try {\\r\\n      rs.getString(\\\"missing\\\");\\r\\n    } catch (Exception e) {\\r\\n      System.out.println(\\\"err=\\\" + e.getMessage());               \\r\\n    }\\r\\n\\r\\n    rs.close(); st.close(); c.close();\\r\\n  }\\r\\n}\"}]}\n]\n```"
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "Código Java com potencial de vulnerabilidades de segurança, especialmente em relação à segurança de dados e tratamento de erros. A utilização de `DriverManager` pode ser problemática. A lógica de seleção de dados é simples, mas pode ser otimizada. A falta de tratamento de exceções pode levar a erros inesperados.",
+      "risk_level": "MEDIUM",
+      "threat_areas": [
+        "AUTHZ",
+        "SECRETS",
+        "MISCONFIG",
+        "CRYPTO",
+        "XSS",
+        "SSRF",
+        "CSRF",
+        "IDOR",
+        "RCE",
+        "FILE_UPLOAD",
+        "RATE_LIMITING"
+      ],
+      "key_improvements": [],
+      "findings": [
+        {
+          "id": "F002",
+          "title": "Legibilidade",
+          "category": "READABILITY",
+          "severity": "LOW",
+          "location": {
+            "file": "input_code",
+            "line_start": 0,
+            "line_end": 10,
+            "snippet": "import java.sql.*;\r\n\r\npublic class CaseSimpleA {\r\n  public static void main(String[] args) throws Exception {\r\n    String name = args.length > 0 ? args[0] : null;\r\n    int n = Integer.parseInt(args.length > 1 ? args[1] : \"0\");  \r\n    int ratio = 100 / n;                                        \r\n\r\n    Connection c = DriverManager.getConnection(\"jdbc:sqlite:app.db\");\r\n    Statement st = c.createStatement();                         \r\n\r\n    String sql = \"SELECT id FROM users WHERE name='\" + name + \"'\";\r\n    ResultSet rs = st.executeQuery(sql);\r\n    System.out.println(\"exists=\" + rs.next());\r\n\r\n    System.out.println(\"len=\" + name.length());                  \r\n\r\n    try {\r\n      rs.getString(\"missing\");\r\n    } catch (Exception e) {\r\n      System.out.println(\"err=\" + e.getMessage());               \r\n    }\r\n\r\n    rs.close(); st.close(); c.close();\r\n  }\r\n}"
+          }
+        }
+      ]
+    }
+  },
+  "log": null
+}

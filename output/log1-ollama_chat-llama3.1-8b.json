@@ -1,0 +1,105 @@
+{
+  "case_id": "log1",
+  "models": {
+    "code": "ollama_chat/llama3.1:8b",
+    "security": "ollama/llama3.1:8b",
+    "log": "ollama_chat/llama3.1:8b"
+  },
+  "review": null,
+  "security": null,
+  "log": {
+    "summary": {
+      "overall_assessment": "Sistema está operando com alguns problemas de desempenho e integração.",
+      "incident_severity": "MEDIUM",
+      "key_observations": [
+        "Picos de erros de conexão com banco de dados após 5s",
+        "Respostas lentas para /login (850ms)",
+        "Erro 500 interno para /orders"
+      ],
+      "forward_to_security": [],
+      "time_window": {
+        "start": "2025-09-02T14:00Z",
+        "end": "2025-09-02T15:00Z"
+      },
+      "missing_context": []
+    },
+    "signals": {
+      "top_errors": [
+        {
+          "error": "Database connection timeout after 5s",
+          "count": 3
+        }
+      ],
+      "top_sources": [
+        "app"
+      ],
+      "latency_stats_ms": {
+        "p50": 0,
+        "p95": 850,
+        "p99": 0,
+        "max": 0
+      },
+      "peaks": [
+        {
+          "timestamp": "2025-09-02T14:02:15Z",
+          "value": 850
+        }
+      ]
+    },
+    "findings": [
+      {
+        "id": "L001",
+        "title": "Picos de erros de conexão com banco de dados",
+        "category": "ERROR",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02T14:02:15Z/2025-09-02T14:02:45Z"
+        },
+        "description": "O sistema está apresentando erros de conexão com banco de dados após 5s.",
+        "why_it_matters": "Isso pode afetar a disponibilidade e desempenho do sistema.",
+        "recommendation": "Verificar configuração de conexão com banco de dados e ajustar se necessário.",
+        "example_evidence": "2025-09-02 14:02:15,415 ERROR [app] Database connection timeout after 5s",
+        "references": []
+      },
+      {
+        "id": "L002",
+        "title": "Respostas lentas para /login",
+        "category": "PERFORMANCE",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02T14:02:20Z/2025-09-02T14:02:30Z"
+        },
+        "description": "A resposta para /login está demorando 850ms.",
+        "why_it_matters": "Isso pode afetar a experiência do usuário e desempenho do sistema.",
+        "recommendation": "Verificar configuração de servidor e ajustar se necessário.",
+        "example_evidence": "2025-09-02 14:02:20,107 WARNING [app] Slow response: 850ms for /login",
+        "references": []
+      },
+      {
+        "id": "L003",
+        "title": "Erro 500 interno para /orders",
+        "category": "ERROR",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02T14:02:35Z/2025-09-02T14:02:40Z"
+        },
+        "description": "O sistema está apresentando erro 500 interno para /orders.",
+        "why_it_matters": "Isso pode afetar a disponibilidade e desempenho do sistema.",
+        "recommendation": "Verificar configuração de servidor e ajustar se necessário.",
+        "example_evidence": "2025-09-02 14:02:35,321 INFO [app] Response 500 Internal Server Error for /orders",
+        "references": []
+      }
+    ],
+    "next_steps": [
+      "Verificar configuração de conexão com banco de dados e ajustar se necessário.",
+      "Verificar configuração de servidor e ajustar se necessário."
+    ],
+    "suggested_queries": [
+      "SELECT * FROM logs WHERE timestamp >= '2025-09-02T14:00Z' AND timestamp <= '2025-09-02T15:00Z'",
+      "SHOW TABLES LIKE '%_logs%'"
+    ]
+  }
+}

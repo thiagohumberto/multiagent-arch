@@ -1,0 +1,424 @@
+{
+  "case_id": "case4",
+  "models": {
+    "code": "openai/gpt-5",
+    "security": "openai/gpt-5",
+    "log": "openai/gpt-5"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "Código funcional, porém com problemas significativos de corretude operacional e desempenho: I/O bloqueante em rotas assíncronas, ausência de fechamento de recursos, validação e tratamento de erros insuficientes, uso de print e código morto. Requer ajustes pontuais para confiabilidade, manutenibilidade e performance.",
+      "risk_level": "HIGH",
+      "key_improvements": [
+        "Evitar I/O bloqueante em rotas async: use threadpool (anyio.to_thread.run_sync) ou rotas sync para sqlite3/open",
+        "Garantir fechamento de recursos: use context managers para conexão/cursor e arquivos",
+        "Adicionar tratamento de erros e respostas HTTP adequadas (400/404/500) nas rotas",
+        "Substituir prints por logging e remover código morto (USERS, import os)",
+        "Validar entrada (campos obrigatórios) e, idealmente, usar modelos Pydantic para o corpo do request",
+        "Otimizar a query para checar existência (SELECT 1 em vez de SELECT *)",
+        "Encaminhar tópicos de segurança ao SecurityReviewAgent: SQL via f-string na query (possível injeção); leitura de arquivo arbitrário via parâmetro path (possível path traversal); logando dados de usuário pode expor informação sensível"
+      ]
+    },
+    "findings": [
+      {
+        "id": "F001",
+        "title": "I/O bloqueante em rotas assíncronas (sqlite3 e open) pode travar o event loop",
+        "category": "PERFORMANCE",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 12,
+          "line_end": 15,
+          "snippet": "conn = sqlite3.connect(\"app.db\")\ncur = conn.cursor()\ncur.execute(f\"SELECT * FROM users WHERE user='{user}' AND pwd='{pwd}'\")\nrow = cur.fetchone()"
+        },
+        "description": "sqlite3 é síncrono e executado dentro de uma rota async; o mesmo ocorre com open(path).read(). Isso bloqueia o event loop sob carga.",
+        "why_it_matters": "Bloqueio do event loop degrada latência e throughput, afetando toda a aplicação.",
+        "recommendation": "Executar chamadas bloqueantes em threadpool (anyio.to_thread.run_sync), usar rotas síncronas para esses trechos ou adotar bibliotecas async (ex.: aiosqlite).",
+        "example_fix": "ok = await anyio.to_thread.run_sync(_query_user, user, pwd)\ncontent = await anyio.to_thread.run_sync(_read_file, path)",
+        "references": [
+          "https://fastapi.tiangolo.com/async/#in-a-hurry",
+          "https://fastapi.tiangolo.com/async/#path-operation-functions"
+        ]
+      },
+      {
+        "id": "F002",
+        "title": "Conexão e cursor do SQLite não são fechados",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 12,
+          "line_end": 15,
+          "snippet": "conn = sqlite3.connect(\"app.db\")\ncur = conn.cursor()\ncur.execute(...)\nrow = cur.fetchone()"
+        },
+        "description": "Recursos do BD não são gerenciados; em caso de exceção, permanecem abertos.",
+        "why_it_matters": "Vazamentos de recursos e descritores podem causar falhas sob carga.",
+        "recommendation": "Usar context manager: with sqlite3.connect(...) as conn: ...; cursor via conn.cursor() dentro do bloco.",
+        "example_fix": "with sqlite3.connect(\"app.db\") as conn:\n    cur = conn.cursor()\n    cur.execute(...)\n    row = cur.fetchone()",
+        "references": [
+          "https://docs.python.org/3/library/sqlite3.html#using-the-connection-as-a-context-manager"
+        ]
+      },
+      {
+        "id": "F003",
+        "title": "Tratamento de erros insuficiente (login e leitura de arquivo)",
+        "category": "BUG",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 9,
+          "line_end": 21,
+          "snippet": "data = await req.json()\n...\nreturn {\"content\": open(path).read()}"
+        },
+        "description": "Falhas de parse de JSON, erros de BD e FileNotFoundError não são tratados, resultando em 500 genéricos.",
+        "why_it_matters": "Respostas consistentes e códigos HTTP adequados melhoram UX e observabilidade.",
+        "recommendation": "Validar entrada; capturar exceções e retornar HTTPException com status coerente (400 para JSON inválido/entrada faltante, 404 arquivo inexistente, 500 para erros internos).",
+        "example_fix": "try:\n    data = await req.json()\nexcept ValueError:\n    raise HTTPException(status_code=400, detail=\"Invalid JSON\")\n...\nexcept FileNotFoundError:\n    raise HTTPException(status_code=404, detail=\"File not found\")",
+        "references": [
+          "https://fastapi.tiangolo.com/tutorial/handling-errors/"
+        ]
+      },
+      {
+        "id": "F004",
+        "title": "Uso de print para logging em produção",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 16,
+          "line_end": 16,
+          "snippet": "print(\"User logged:\", row)"
+        },
+        "description": "print não integra com o ecossistema de logging.",
+        "why_it_matters": "Dificulta observabilidade, níveis de log e roteamento.",
+        "recommendation": "Usar logging.getLogger(__name__) e logger.info/debug conforme necessário.",
+        "example_fix": "logger = logging.getLogger(__name__)\nlogger.info(\"Login attempt for user=%s, success=%s\", user, ok)",
+        "references": [
+          "https://docs.python.org/3/library/logging.html"
+        ]
+      },
+      {
+        "id": "F005",
+        "title": "Código morto e imports não utilizados",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 1,
+          "line_end": 6,
+          "snippet": "import sqlite3, os\n...\nUSERS = {}"
+        },
+        "description": "os e USERS não são usados.",
+        "why_it_matters": "Polui o código e pode confundir leitores.",
+        "recommendation": "Remover import os e a variável USERS.",
+        "example_fix": "import sqlite3\n# remover USERS = {}",
+        "references": []
+      },
+      {
+        "id": "F006",
+        "title": "Validação de entrada ausente (campos obrigatórios)",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 9,
+          "line_end": 11,
+          "snippet": "data = await req.json()\nuser = data.get(\"user\")\npwd = data.get(\"pwd\")"
+        },
+        "description": "As rotas assumem presença de user e pwd; valores ausentes/strings vazias não são tratados.",
+        "why_it_matters": "Evita erros downstream e melhora respostas ao cliente.",
+        "recommendation": "Checar presença e não-vazio; idealmente definir um modelo Pydantic para validação automática.",
+        "example_fix": "if not user or not pwd:\n    raise HTTPException(status_code=400, detail=\"user and pwd are required\")",
+        "references": [
+          "https://fastapi.tiangolo.com/tutorial/body/"
+        ]
+      },
+      {
+        "id": "F007",
+        "title": "Query retorna colunas desnecessárias (SELECT *)",
+        "category": "PERFORMANCE",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 14,
+          "line_end": 14,
+          "snippet": "cur.execute(f\"SELECT * FROM users WHERE user='{user}' AND pwd='{pwd}'\")"
+        },
+        "description": "Para checar existência, retornar colunas inteiras é desnecessário.",
+        "why_it_matters": "Reduz transferência e parsing, ainda que pequeno, especialmente com tabelas grandes.",
+        "recommendation": "Usar SELECT 1 ... LIMIT 1 para verificação de existência.",
+        "example_fix": "cur.execute(\"SELECT 1 FROM users WHERE user=? AND pwd=? LIMIT 1\", (user, pwd))",
+        "references": []
+      }
+    ],
+    "tests": {
+      "missing_tests": [
+        "Login com credenciais válidas/inválidas",
+        "Login com JSON inválido (corpo malformado) retorna 400",
+        "Login com campos ausentes (user/pwd) retorna 400",
+        "Falha de BD (ex.: arquivo de BD ausente) retorna 500",
+        "Leitura de arquivo: caminho válido retorna conteúdo",
+        "Leitura de arquivo: arquivo inexistente retorna 404",
+        "Leitura de arquivo: caminho vazio retorna 400"
+      ],
+      "suggested_cases": [
+        "Testes de concorrência com múltiplas requisições simultâneas para verificar não bloqueio (tempo de resposta estável)",
+        "Teste de arquivo grande para avaliar tempo e memória (eventualmente considerar streaming)",
+        "Testes de logging (mensagens esperadas em nível INFO/ERROR)"
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- input_code\n+++ input_code\n@@\n-import sqlite3, os\n-from fastapi import FastAPI, Request\n+import sqlite3\n+import logging\n+import anyio\n+from fastapi import FastAPI, Request, HTTPException, status\n \n app = FastAPI()\n-USERS = {}\n+logger = logging.getLogger(__name__)\n \n @app.post(\"/login\")\n async def login(req: Request):\n-    data = await req.json()\n+    try:\n+        data = await req.json()\n+    except ValueError:\n+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=\"Invalid JSON\")\n     user = data.get(\"user\")\n     pwd = data.get(\"pwd\")\n-    conn = sqlite3.connect(\"app.db\")\n-    cur = conn.cursor()\n-    cur.execute(f\"SELECT * FROM users WHERE user='{user}' AND pwd='{pwd}'\")\n-    row = cur.fetchone()\n-    print(\"User logged:\", row)\n-    return {\"ok\": bool(row)}\n+    if not user or not pwd:\n+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=\"user and pwd are required\")\n+\n+    def _query_user(u: str, p: str) -> bool:\n+        with sqlite3.connect(\"app.db\") as conn:\n+            cur = conn.cursor()\n+            cur.execute(f\"SELECT 1 FROM users WHERE user='{u}' AND pwd='{p}'\")\n+            return cur.fetchone() is not None\n+\n+    try:\n+        ok = await anyio.to_thread.run_sync(_query_user, user, pwd)\n+    except Exception:\n+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=\"Database error\")\n+\n+    logger.info(\"Login attempt for user=%s, success=%s\", user, ok)\n+    return {\"ok\": ok}\n \n @app.get(\"/file\")\n async def read_file(path: str):\n-    return {\"content\": open(path).read()}\n+    if not path:\n+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=\"path is required\")\n+\n+    def _read_file(p: str) -> str:\n+        with open(p, \"r\", encoding=\"utf-8\") as f:\n+            return f.read()\n+\n+    try:\n+        content = await anyio.to_thread.run_sync(_read_file, path)\n+    except FileNotFoundError:\n+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=\"File not found\")\n+    except Exception:\n+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=\"Error reading file\")\n+\n+    return {\"content\": content}\n"
+    }
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "Aplicação exposta a riscos críticos: SQL Injection no login e leitura arbitrária de arquivos via path traversal. Ausência de autorização no endpoint /file, verificação de senha sem hashing e possível vazamento de dados em logs agravam o cenário. Precisa de correções imediatas.",
+      "overall_risk": "CRITICAL",
+      "threat_areas": [
+        "INJECTION",
+        "PATH_TRAVERSAL",
+        "AUTHZ",
+        "CRYPTO",
+        "INFO_DISCLOSURE",
+        "RATE_LIMITING"
+      ],
+      "key_improvements": [
+        "Usar queries parametrizadas (prepared statements) para todas as operações SQL",
+        "Restringir acesso a arquivos a um diretório base com validação/normalização do caminho",
+        "Exigir autenticação/autorização para o endpoint /file",
+        "Remover dados sensíveis de logs e evitar logar registros completos do usuário",
+        "Armazenar/verificar senhas com hash forte (Argon2/bcrypt) com salt e comparação em tempo constante",
+        "Implementar rate limiting e proteção anti-brute force no login",
+        "Validar/sanitizar entradas (ex.: path, user, pwd) e retornar erros genéricos no login para evitar enumeração"
+      ]
+    },
+    "findings": [
+      {
+        "id": "S001",
+        "title": "SQL Injection no endpoint /login via f-string na query",
+        "category": "INJECTION",
+        "severity": "CRITICAL",
+        "cwe": "CWE-89",
+        "owasp": "OWASP Top 10 2021 A03: Injection",
+        "location": {
+          "file": "input_code",
+          "line_start": 13,
+          "line_end": 15,
+          "snippet": "conn = sqlite3.connect(\"app.db\")\ncur = conn.cursor()\ncur.execute(f\"SELECT * FROM users WHERE user='{user}' AND pwd='{pwd}'\")"
+        },
+        "affected_components": [
+          "POST /login",
+          "SQLite database"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "CRITICAL",
+        "description": "A query SQL é construída por interpolação de strings com dados controlados pelo usuário (user, pwd). Isso permite que um atacante injete SQL arbitrário, contorne autenticação e exfiltre/alterar dados.",
+        "exploit_scenario": "Um atacante envia user: ' OR 1=1 -- e autentica sem senha, ou usa payloads para listar dados da tabela users.",
+        "recommendation": "Usar queries parametrizadas (placeholders ?) do sqlite3 para todas as entradas; nunca concatenar dados do usuário em SQL.",
+        "example_fix": "cur.execute(\"SELECT 1 FROM users WHERE user=? AND pwd=? LIMIT 1\", (user, pwd))",
+        "references": [
+          "https://owasp.org/Top10/A03_2021-Injection/",
+          "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html",
+          "https://docs.python.org/3/library/sqlite3.html#sqlite3-placeholders"
+        ]
+      },
+      {
+        "id": "S002",
+        "title": "Path Traversal permite leitura arbitrária de arquivos",
+        "category": "PATH_TRAVERSAL",
+        "severity": "CRITICAL",
+        "cwe": "CWE-22",
+        "owasp": "OWASP Top 10 2021 A01: Broken Access Control",
+        "location": {
+          "file": "input_code",
+          "line_start": 20,
+          "line_end": 22,
+          "snippet": "@app.get(\"/file\")\nasync def read_file(path: str):\n    return {\"content\": open(path).read()}"
+        },
+        "affected_components": [
+          "GET /file",
+          "Filesystem"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "CRITICAL",
+        "description": "O endpoint aceita um caminho arbitrário e o abre diretamente. Um atacante pode usar caminhos relativos/absolutos (ex.: ../../) para ler arquivos sensíveis do servidor.",
+        "exploit_scenario": "Requisição para /file?path=/etc/passwd retorna o conteúdo do arquivo, expondo informações do sistema.",
+        "recommendation": "Restringir o acesso a um diretório base; normalizar e resolver o caminho, garantindo que o destino permaneça dentro do diretório permitido; rejeitar caminhos que escapem do sandbox.",
+        "example_fix": "from pathlib import Path\nBASE_DIR = Path(\"/app/public\").resolve()\n\ntarget = (BASE_DIR / path).resolve()\ntry:\n    target.relative_to(BASE_DIR)\nexcept Exception:\n    raise HTTPException(status_code=403, detail=\"Access denied\")\nwith open(target, \"r\", encoding=\"utf-8\") as f:\n    content = f.read()",
+        "references": [
+          "https://owasp.org/www-community/attacks/Path_Traversal",
+          "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html#file-storage-location"
+        ]
+      },
+      {
+        "id": "S003",
+        "title": "Falta de autorização no endpoint /file",
+        "category": "AUTHZ",
+        "severity": "HIGH",
+        "cwe": "CWE-862",
+        "owasp": "OWASP Top 10 2021 A01: Broken Access Control",
+        "location": {
+          "file": "input_code",
+          "line_start": 20,
+          "line_end": 22,
+          "snippet": "@app.get(\"/file\")\nasync def read_file(path: str):\n    return {\"content\": open(path).read()}"
+        },
+        "affected_components": [
+          "GET /file"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "Qualquer usuário não autenticado pode acessar a funcionalidade de leitura de arquivos. Mesmo com validação de path, dados potencialmente sensíveis podem ser expostos sem controle de acesso.",
+        "exploit_scenario": "Um atacante não autenticado acessa rotineiramente o endpoint para coletar documentos internos acessíveis no diretório permitido.",
+        "recommendation": "Exigir autenticação e autorização para acessar /file (ex.: API key, JWT, sessão) e aplicar controles de escopo/permissão.",
+        "example_fix": "from fastapi import Header, HTTPException, status\nexpected = os.environ.get(\"FILE_API_KEY\")\nif expected and x_api_key != expected:\n    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=\"Unauthorized\")",
+        "references": [
+          "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+        ]
+      },
+      {
+        "id": "S004",
+        "title": "Verificação/armazenamento de senha em texto claro",
+        "category": "CRYPTO",
+        "severity": "HIGH",
+        "cwe": "CWE-256",
+        "owasp": "OWASP Top 10 2021 A02: Cryptographic Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 15,
+          "line_end": 15,
+          "snippet": "cur.execute(f\"SELECT * FROM users WHERE user='{user}' AND pwd='{pwd}'\")"
+        },
+        "affected_components": [
+          "POST /login",
+          "SQLite users table"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "A comparação direta da senha informada com a coluna pwd indica que as senhas são armazenadas e comparadas em texto claro. Em caso de vazamento do banco, todas as credenciais são imediatamente comprometidas.",
+        "exploit_scenario": "Se o banco for acessado (por outro vetor, p.ex. SQLi), as senhas de todos os usuários serão expostas em texto claro e reutilizadas em outros serviços.",
+        "recommendation": "Armazenar apenas hashes de senha usando algoritmos de hashing com fator de trabalho (Argon2, bcrypt, scrypt) e comparar com função de verificação adequada.",
+        "example_fix": "from passlib.hash import bcrypt\n# Cadastro: store_hash = bcrypt.hash(plain_password)\n# Login: bcrypt.verify(pwd, stored_hash)",
+        "references": [
+          "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/",
+          "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html"
+        ]
+      },
+      {
+        "id": "S005",
+        "title": "Exposição de dados sensíveis em logs (linha completa do usuário)",
+        "category": "INFO_DISCLOSURE",
+        "severity": "MEDIUM",
+        "cwe": "CWE-532",
+        "owasp": "OWASP Top 10 2021 A09: Security Logging and Monitoring Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 17,
+          "line_end": 17,
+          "snippet": "print(\"User logged:\", row)"
+        },
+        "affected_components": [
+          "Logging/stdout"
+        ],
+        "exposure": "INTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "O log imprime o registro completo retornado da tabela users, possivelmente incluindo dados sensíveis (e.g., senha/identificadores). Logs podem ser acessados por terceiros (stack traces, agregadores).",
+        "exploit_scenario": "Um operador de logs ou atacante com acesso ao agregador consulta logs e obtém dados sensíveis de usuários.",
+        "recommendation": "Evitar logar registros completos; registrar apenas metadados mínimos e nunca senhas ou hashes. Usar níveis e redactions apropriados.",
+        "example_fix": "# Remover o print ou logar apenas sucesso/fracasso sem dados\n# logger.info(\"Login attempt for user=%s, success=%s\", user, bool(row))",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/532.html",
+          "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+        ]
+      },
+      {
+        "id": "S006",
+        "title": "Ausência de rate limiting no login permite brute-force",
+        "category": "RATE_LIMITING",
+        "severity": "MEDIUM",
+        "cwe": "CWE-307",
+        "owasp": "OWASP Top 10 2021 A07: Identification and Authentication Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 8,
+          "line_end": 18,
+          "snippet": "@app.post(\"/login\")\nasync def login(req: Request):\n    ...\n    return {\"ok\": bool(row)}"
+        },
+        "affected_components": [
+          "POST /login"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "Não há limitação de tentativas ou controles anti-automação no endpoint de login, facilitando ataques de força bruta ou credential stuffing.",
+        "exploit_scenario": "Um bot tenta milhares de combinações de senha por minuto para uma lista de usuários até obter acesso.",
+        "recommendation": "Aplicar rate limiting por IP/usuário, bloqueios progressivos, CAPTCHA/fingerprint de automação e monitoramento de tentativas. Implementar no app (ex.: slowapi) ou no gateway/reverse proxy.",
+        "example_fix": "# Exemplo: integrar slowapi\n# from slowapi import Limiter; limiter = Limiter(key_func=get_remote_address)\n# @app.post(\"/login\"); @limiter.limit(\"5/minute\")",
+        "references": [
+          "https://owasp.org/www-community/controls/Blocking_Brute_Force_Attacks",
+          "https://github.com/laurentS/slowapi"
+        ]
+      }
+    ],
+    "tests": {
+      "security_tests_missing": [
+        "Login: tentativa de SQL Injection (' OR 1=1 --) deve falhar",
+        "File: tentativa de path traversal (/etc/passwd, ..%2F..%2F) deve ser bloqueada",
+        "File: acesso sem autorização (API key/JWT) deve retornar 401/403",
+        "Login: brute-force (várias tentativas rápidas) deve ser limitado/bloqueado",
+        "Login: não expor diferenças de resposta que permitam enumeração de usuários",
+        "Logging: garantir que dados sensíveis (senha/hash) não apareçam em logs"
+      ],
+      "suggested_cases": [
+        {
+          "name": "SQLi básico no login retorna 401/403 e não autentica",
+          "type": "security",
+          "notes": "user=\"' OR 1=1 --\"; pwd arbitrary"
+        },
+        {
+          "name": "Path traversal bloqueado com 403",
+          "type": "security",
+          "notes": "GET /file?path=../../etc/passwd"
+        },
+        {
+          "name": "Autorização obrigatória no /file",
+          "type": "security",
+          "notes": "Sem credencial retorna 401/403; com credencial válida retorna 200"
+        },
+        {
+          "name": "Rate limiting no login",
+          "type": "security",
+          "notes": "Mais de N tentativas por minuto resulta em 429"
+        },
+        {
+          "name": "Validação de path normalizado",
+          "type": "security",
+          "notes": "Caminhos com %2e%2e ou backslashes em Windows não devem escapar do BASE_DIR"
+        }
+      ],
+      "tooling": [
+        "DAST: OWASP ZAP/nikto para fuzzing de SQLi e traversal",
+        "SAST: Semgrep (regras de Python para SQLi, path traversal, logging sensível)",
+        "SAST: Bandit (b108: hardcoded temp files, b608: SQL injection via string formatting)"
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- input_code\n+++ input_code\n@@\n-import sqlite3, os\n-from fastapi import FastAPI, Request\n+import sqlite3, os\n+from pathlib import Path\n+from fastapi import FastAPI, Request, HTTPException, status, Header\n \n app = FastAPI()\n USERS = {}\n+BASE_DIR = Path(os.environ.get(\"SAFE_BASE_DIR\", \".\")).resolve()\n@@\n async def login(req: Request):\n     data = await req.json()\n     user = data.get(\"user\")\n     pwd = data.get(\"pwd\")\n-    conn = sqlite3.connect(\"app.db\")\n-    cur = conn.cursor()\n-    cur.execute(f\"SELECT * FROM users WHERE user='{user}' AND pwd='{pwd}'\")\n-    row = cur.fetchone()\n-    print(\"User logged:\", row)\n+    with sqlite3.connect(\"app.db\") as conn:\n+        cur = conn.cursor()\n+        # Parametrizar query para mitigar SQL Injection\n+        cur.execute(\"SELECT 1 FROM users WHERE user=? AND pwd=? LIMIT 1\", (user, pwd))\n+        row = cur.fetchone()\n     return {\"ok\": bool(row)}\n \n @app.get(\"/file\")\n-async def read_file(path: str):\n-    return {\"content\": open(path).read()}\n+async def read_file(path: str, x_api_key: str | None = Header(default=None)):\n+    expected_key = os.environ.get(\"FILE_API_KEY\")\n+    if expected_key and x_api_key != expected_key:\n+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=\"Unauthorized\")\n+    # Restringe leitura ao diretório BASE_DIR e previne path traversal\n+    target = (BASE_DIR / path).resolve()\n+    try:\n+        target.relative_to(BASE_DIR)\n+    except Exception:\n+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=\"Access denied\")\n+    try:\n+        with open(target, \"r\", encoding=\"utf-8\") as f:\n+            content = f.read()\n+    except FileNotFoundError:\n+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=\"File not found\")\n+    return {\"content\": content}\n"
+    }
+  },
+  "log": null
+}

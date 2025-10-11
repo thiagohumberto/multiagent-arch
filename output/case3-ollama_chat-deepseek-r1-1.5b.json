@@ -1,0 +1,44 @@
+{
+  "case_id": "case3",
+  "models": {
+    "code": "ollama_chat/deepseek-r1:1.5b",
+    "security": "ollama/deepseek-r1:1.5b",
+    "log": "ollama_chat/deepseek-r1:1.5b"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "",
+      "risk_level": "MEDIUM",
+      "key_improvements": []
+    },
+    "findings": [
+      {
+        "id": "F001",
+        "title": "",
+        "category": "RELIABILITY|MANutenibilidade",
+        "severity": "CRITICAL",
+        "location": {
+          "file": "input_code",
+          "line_start": 0,
+          "line_end": 0,
+          "snippet": ""
+        },
+        "description": "",
+        "why_it_matters": "",
+        "recommendation": "",
+        "example_fix": "",
+        "references": []
+      }
+    ],
+    "tests": {
+      "missing_tests": [],
+      "suggested_cases": []
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": ""
+    }
+  },
+  "security": {},
+  "log": null
+}

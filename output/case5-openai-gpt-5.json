@@ -1,0 +1,272 @@
+{
+  "case_id": "case5",
+  "models": {
+    "code": "openai/gpt-5",
+    "security": "openai/gpt-5",
+    "log": "openai/gpt-5"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "O código possui problemas de corretude (divisão por zero, NPE), gerenciamento de recursos e práticas JDBC que comprometem confiabilidade e manutenção. Há também código morto e tratamento de exceções inadequado. Recomenda-se ajustes pontuais e pequenos refactors para testabilidade.",
+      "risk_level": "HIGH",
+      "key_improvements": [
+        "Validar e tratar entradas (args) para evitar NPE e divisão por zero; fornecer mensagem de uso clara.",
+        "Usar try-with-resources para Connection/Statement/ResultSet, garantindo fechamento mesmo em caso de exceções.",
+        "Substituir Statement por PreparedStatement com binding de parâmetros para robustez e melhor desempenho de plano (além de evitar problemas de cotação).",
+        "Evitar lançar Exception no main; capturar exceções específicas (NumberFormatException/SQLException) e definir códigos de saída apropriados.",
+        "Remover código morto e trechos artificiais que provocam exceções (p.ex., acesso à coluna inexistente).",
+        "Melhorar legibilidade: nomes de variáveis descritivos, evitar import wildcard, usar logging ao invés de System.out para eventos e erros.",
+        "Refatorar lógica de consulta para método separado, facilitando testes unitários.",
+        "Encaminhar tópicos de segurança ao SecurityReviewAgent: concatenação de SQL com entrada externa."
+      ]
+    },
+    "findings": [
+      {
+        "id": "F001",
+        "title": "Possível divisão por zero e parsing inseguro de inteiro",
+        "category": "BUG",
+        "severity": "CRITICAL",
+        "location": {
+          "file": "input_code",
+          "line_start": 6,
+          "line_end": 7,
+          "snippet": "int n = Integer.parseInt(args.length > 1 ? args[1] : \"0\");  \nint ratio = 100 / n;"
+        },
+        "description": "Quando args tem menos de 2 itens, n vira 0 e ocorre ArithmeticException ao dividir. Além disso, se args[1] não for numérico, ocorre NumberFormatException.",
+        "why_it_matters": "Falhas de execução imediatas interrompem o programa e impedem comportamento previsível.",
+        "recommendation": "Validar presença de argumentos; tratar NumberFormatException; garantir n != 0 antes de dividir, ou evitar divisão se n==0.",
+        "example_fix": "if (args.length < 2) { System.err.println(\"Usage: CaseSimpleA <name> <n>\"); System.exit(1); }\nint n;\ntry { n = Integer.parseInt(args[1]); } catch (NumberFormatException e) { System.err.println(\"n must be an integer\"); System.exit(2); return; }\nif (n == 0) { System.err.println(\"n must be non-zero\"); System.exit(3); }\nint ratio = 100 / n;",
+        "references": [
+          "https://docs.oracle.com/javase/tutorial/java/nutsandbolts/if.html",
+          "https://docs.oracle.com/javase/tutorial/essential/exceptions/handling.html"
+        ]
+      },
+      {
+        "id": "F002",
+        "title": "Possível NullPointerException ao usar name",
+        "category": "BUG",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 5,
+          "line_end": 16,
+          "snippet": "String name = args.length > 0 ? args[0] : null;\n...\nSystem.out.println(\"len=\" + name.length());"
+        },
+        "description": "name pode ser null quando nenhum argumento é passado; name.length() lança NullPointerException.",
+        "why_it_matters": "Interrompe a execução e dificulta diagnóstico.",
+        "recommendation": "Exigir e validar o argumento name (mensagem de uso), ou definir um valor padrão não-nulo.",
+        "example_fix": "if (args.length < 1 || args[0].isEmpty()) { System.err.println(\"Usage: CaseSimpleA <name> <n>\"); System.exit(1); }\nString name = args[0];",
+        "references": [
+          "https://docs.oracle.com/javase/tutorial/essential/exceptions/definition.html"
+        ]
+      },
+      {
+        "id": "F003",
+        "title": "Gerenciamento de recursos JDBC sem try-with-resources",
+        "category": "RELIABILITY",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 9,
+          "line_end": 24,
+          "snippet": "Connection c = DriverManager.getConnection(\"jdbc:sqlite:app.db\");\nStatement st = c.createStatement();\n...\nResultSet rs = st.executeQuery(sql);\n...\nrs.close(); st.close(); c.close();"
+        },
+        "description": "Se ocorrer exceção antes dos closes, os recursos não serão liberados, gerando vazamento de conexões/cursors.",
+        "why_it_matters": "Vazamentos degradam desempenho e confiabilidade sob carga.",
+        "recommendation": "Usar try-with-resources para Connection, Statement/PreparedStatement e ResultSet.",
+        "example_fix": "try (Connection c = DriverManager.getConnection(url);\n     PreparedStatement ps = c.prepareStatement(sql);\n     ResultSet rs = ps.executeQuery()) {\n  // uso\n}",
+        "references": [
+          "https://docs.oracle.com/javase/tutorial/essential/exceptions/tryResourceClose.html",
+          "https://docs.oracle.com/javase/8/docs/api/java/sql/Connection.html"
+        ]
+      },
+      {
+        "id": "F004",
+        "title": "Uso de Statement com concatenação de strings em SQL",
+        "category": "PERFORMANCE",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 12,
+          "line_end": 13,
+          "snippet": "String sql = \"SELECT id FROM users WHERE name='\" + name + \"'\";\nResultSet rs = st.executeQuery(sql);"
+        },
+        "description": "Concatenação de valores em SQL pode quebrar com caracteres especiais (p. ex. aspas) e impede reaproveitamento de planos de execução pelo driver.",
+        "why_it_matters": "Reduz robustez e pode impactar desempenho por falta de cache de planos.",
+        "recommendation": "Usar PreparedStatement com parâmetros e binding adequado.",
+        "example_fix": "String sql = \"SELECT id FROM users WHERE name = ?\";\ntry (PreparedStatement ps = c.prepareStatement(sql)) {\n  ps.setString(1, name);\n  try (ResultSet rs = ps.executeQuery()) { /* ... */ }\n}",
+        "references": [
+          "https://docs.oracle.com/javase/tutorial/jdbc/basics/prepared.html",
+          "https://docs.oracle.com/javase/8/docs/api/java/sql/PreparedStatement.html"
+        ]
+      },
+      {
+        "id": "F005",
+        "title": "Tratamento de exceções muito genérico e mensagens via System.out",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 4,
+          "line_end": 21,
+          "snippet": "public static void main(String[] args) throws Exception {\n...\n} catch (Exception e) {\n  System.out.println(\"err=\" + e.getMessage());\n}"
+        },
+        "description": "Lançar Exception no main e capturar Exception de forma ampla dificulta diagnóstico e controle de fluxo. Mensagens em System.out não distinguem erros de logs de informação.",
+        "why_it_matters": "Erros podem passar despercebidos ou serem tratados inadequadamente.",
+        "recommendation": "Capturar exceções específicas (NumberFormatException/SQLException) e usar System.err ou um logger. Definir códigos de saída quando falhar.",
+        "example_fix": "catch (SQLException e) { System.err.println(\"DB error: \" + e.getMessage()); System.exit(4); }",
+        "references": [
+          "https://docs.oracle.com/javase/tutorial/essential/exceptions/handling.html",
+          "https://github.com/google/styleguide/blob/gh-pages/javaguide.html#s6.2-caught-exceptions"
+        ]
+      },
+      {
+        "id": "F006",
+        "title": "Variável não utilizada (código morto)",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 7,
+          "line_end": 7,
+          "snippet": "int ratio = 100 / n;"
+        },
+        "description": "A variável ratio é calculada mas nunca utilizada.",
+        "why_it_matters": "Confunde leitores e pode mascarar erros lógicos (p.ex., divisão apenas por side-effect).",
+        "recommendation": "Remover se desnecessária ou usar de fato no processamento.",
+        "example_fix": "// Remover ou usar: System.out.println(\"ratio=\" + ratio);",
+        "references": [
+          "https://github.com/google/styleguide/blob/gh-pages/javaguide.html#s3.4.1-one-variable-per-declaration"
+        ]
+      },
+      {
+        "id": "F007",
+        "title": "Importação coringa (wildcard) reduz clareza",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 1,
+          "line_end": 1,
+          "snippet": "import java.sql.*;"
+        },
+        "description": "Importar com wildcard dificulta saber dependências exatas do arquivo.",
+        "why_it_matters": "Prejudica manutenção e pode causar conflitos de nomes.",
+        "recommendation": "Importar classes explicitamente usadas (Connection, DriverManager, PreparedStatement, ResultSet).",
+        "example_fix": "import java.sql.Connection;\nimport java.sql.DriverManager;\nimport java.sql.PreparedStatement;\nimport java.sql.ResultSet;",
+        "references": [
+          "https://github.com/google/styleguide/blob/gh-pages/javaguide.html#s3.3.1-wildcard-imports"
+        ]
+      },
+      {
+        "id": "F008",
+        "title": "Acesso intencional a coluna inexistente e uso de ResultSet sem checar cursor",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 18,
+          "line_end": 21,
+          "snippet": "try {\n  rs.getString(\"missing\");\n} catch (Exception e) {\n  System.out.println(\"err=\" + e.getMessage());\n}"
+        },
+        "description": "O código tenta acessar uma coluna que não existe e ignora a necessidade de verificar se rs.next() foi true antes de ler valores.",
+        "why_it_matters": "Introduz falhas artificiais e torna a execução frágil e ruidosa.",
+        "recommendation": "Remover esse bloco. Ao ler valores, sempre garantir que rs.next() retornou true.",
+        "example_fix": "boolean exists = rs.next();\nSystem.out.println(\"exists=\" + exists);\nif (exists) { /* ler colunas válidas se necessário */ }",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/sql/ResultSet.html#next--"
+        ]
+      },
+      {
+        "id": "F009",
+        "title": "Nomes de variáveis pouco descritivos",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 9,
+          "line_end": 14,
+          "snippet": "Connection c = DriverManager.getConnection(...);\nStatement st = c.createStatement();\nResultSet rs = st.executeQuery(sql);"
+        },
+        "description": "Nomes como c, st, rs dificultam leitura e compreensão.",
+        "why_it_matters": "Prejudica manutenção e revisão de código.",
+        "recommendation": "Usar nomes descritivos como conn, stmt/ps, resultSet.",
+        "example_fix": "try (Connection conn = DriverManager.getConnection(...);\n     PreparedStatement ps = conn.prepareStatement(sql)) { ... }",
+        "references": [
+          "https://github.com/google/styleguide/blob/gh-pages/javaguide.html#s5.2.1-identifier-names"
+        ]
+      },
+      {
+        "id": "F010",
+        "title": "Lógica de I/O e regras de negócio acopladas ao método main",
+        "category": "ARCHITECTURE",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 4,
+          "line_end": 24,
+          "snippet": "public static void main(String[] args) throws Exception { ... }"
+        },
+        "description": "main realiza parsing de args, conexão com DB e lógica. Isso dificulta testes e evolução.",
+        "why_it_matters": "Baixa testabilidade e alta dependência de ambiente.",
+        "recommendation": "Extrair a lógica de consulta (p.ex., checkUserExists(String name, Connection/DataSource)) para possibilitar testes unitários.",
+        "example_fix": "static boolean userExists(Connection conn, String name) throws SQLException { try (PreparedStatement ps = conn.prepareStatement(\"SELECT 1 FROM users WHERE name = ?\")) { ps.setString(1, name); try (ResultSet rs = ps.executeQuery()) { return rs.next(); } } }",
+        "references": [
+          "https://martinfowler.com/articles/refactoring-pipelines.html"
+        ]
+      },
+      {
+        "id": "F011",
+        "title": "Uso de System.out para logs",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 14,
+          "line_end": 21,
+          "snippet": "System.out.println(\"exists=\" + rs.next());\nSystem.out.println(\"len=\" + name.length());\nSystem.out.println(\"err=\" + e.getMessage());"
+        },
+        "description": "System.out/System.err não oferecem níveis de log, formatação e configuração.",
+        "why_it_matters": "Dificulta observabilidade em produção.",
+        "recommendation": "Usar um framework de logging (java.util.logging, SLF4J+Logback).",
+        "example_fix": "// Logger logger = Logger.getLogger(CaseSimpleA.class.getName());\n// logger.info(\"exists=\" + exists);",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/technotes/guides/logging/overview.html"
+        ]
+      }
+    ],
+    "tests": {
+      "missing_tests": [
+        "Sem testes para parsing de argumentos (válidos, inválidos, ausentes).",
+        "Sem testes para comportamento quando n==0.",
+        "Sem testes para existência/não existência de usuário.",
+        "Sem testes de tratamento de SQLException."
+      ],
+      "suggested_cases": [
+        "args: [\"alice\", \"10\"] -> sucesso; ratio=10; len correta; consulta retorna exists conforme DB.",
+        "args: [\"alice\", \"0\"] -> deve falhar com mensagem clara e código de saída.",
+        "args: [\"alice\", \"abc\"] -> NumberFormatException tratada; mensagem e saída adequada.",
+        "args: [] -> mensagem de uso e saída com código.",
+        "name contendo caracteres especiais (ex.: O'Connor) -> consulta deve funcionar com PreparedStatement.",
+        "Banco vazio vs. com registro para 'alice' -> exists false/true, respectivamente.",
+        "Simular SQLException (URL inválida) -> erro tratado e saída apropriada."
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- input_code\n+++ input_code\n@@\n-import java.sql.*;\n+import java.sql.Connection;\n+import java.sql.DriverManager;\n+import java.sql.PreparedStatement;\n+import java.sql.ResultSet;\n+import java.sql.SQLException;\n \n public class CaseSimpleA {\n-  public static void main(String[] args) throws Exception {\n-    String name = args.length > 0 ? args[0] : null;\n-    int n = Integer.parseInt(args.length > 1 ? args[1] : \"0\");  \n-    int ratio = 100 / n;                                        \n-\n-    Connection c = DriverManager.getConnection(\"jdbc:sqlite:app.db\");\n-    Statement st = c.createStatement();                         \n-\n-    String sql = \"SELECT id FROM users WHERE name='\" + name + \"'\";\n-    ResultSet rs = st.executeQuery(sql);\n-    System.out.println(\"exists=\" + rs.next());\n-\n-    System.out.println(\"len=\" + name.length());                  \n-\n-    try {\n-      rs.getString(\"missing\");\n-    } catch (Exception e) {\n-      System.out.println(\"err=\" + e.getMessage());               \n-    }\n-\n-    rs.close(); st.close(); c.close();\n-  }\n+  public static void main(String[] args) {\n+    if (args.length < 2) {\n+      System.err.println(\"Usage: CaseSimpleA <name> <n>\");\n+      System.exit(1);\n+    }\n+\n+    final String name = args[0];\n+    final int n;\n+    try {\n+      n = Integer.parseInt(args[1]);\n+    } catch (NumberFormatException e) {\n+      System.err.println(\"n must be an integer\");\n+      System.exit(2);\n+      return;\n+    }\n+\n+    if (n == 0) {\n+      System.err.println(\"n must be non-zero\");\n+      System.exit(3);\n+    }\n+\n+    int ratio = 100 / n;\n+    System.out.println(\"ratio=\" + ratio);\n+    System.out.println(\"len=\" + name.length());\n+\n+    final String url = \"jdbc:sqlite:app.db\";\n+    final String sql = \"SELECT 1 FROM users WHERE name = ?\";\n+\n+    try (Connection conn = DriverManager.getConnection(url);\n+         PreparedStatement ps = conn.prepareStatement(sql)) {\n+      ps.setString(1, name);\n+      try (ResultSet rs = ps.executeQuery()) {\n+        boolean exists = rs.next();\n+        System.out.println(\"exists=\" + exists);\n+      }\n+    } catch (SQLException e) {\n+      System.err.println(\"Database error: \" + e.getMessage());\n+      System.exit(4);\n+    }\n+  }\n }\n"
+    }
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "Falha ao executar SecurityReviewAgent: litellm.APIConnectionError: APIConnectionError: OpenAIException - cannot schedule new futures after shutdown",
+      "overall_risk": "HIGH",
+      "key_improvements": [
+        "Verificar credenciais/modelo do agente de segurança",
+        "Inspecionar logs do Runner/ADK"
+      ]
+    },
+    "error": "litellm.APIConnectionError: APIConnectionError: OpenAIException - cannot schedule new futures after shutdown"
+  },
+  "log": null
+}

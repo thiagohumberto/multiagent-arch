@@ -1,0 +1,40 @@
+import os, requests, yaml
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+app = FastAPI(debug=True)  # [SEC] debug ligado em prod expõe detalhes/stack
+API_KEY = "hardcoded-api-key"  # [SEC] segredo hardcoded
+
+CACHE = {}  # [REVIEW] cache global não thread-safe / sem TTL
+
+@app.get("/proxy")
+async def proxy(request: Request):
+    url = request.query_params.get("url", "")  # [SEC] SSRF: URL controlada pelo usuário
+    user_auth = request.headers.get("Authorization", "")  # [SEC] propagação cega de credencial para terceiros
+    try:
+        # [SEC] verify=False desabilita validação TLS
+        # [REVIEW] sem timeout explícito pode travar worker
+        r = requests.get(url, headers={"Authorization": user_auth}, verify=False)
+        return JSONResponse(r.json())
+    except Exception as e:
+        print("proxy error:", e)  # [REVIEW] usar logging estruturado; possível vazamento de detalhes
+        return JSONResponse({"error": "proxy failed"}, status_code=502)
+
+@app.post("/config")
+async def update_config(request: Request):
+    body = await request.body()
+    # [SEC] yaml.load sem Loader permite execução arbitrária (object deserialization)
+    cfg = yaml.load(body)  # intencionalmente inseguro para teste
+    CACHE.update(cfg or {})  # [REVIEW] ausência de validação de schema/Tipos
+    return {"status": "ok", "size": len(CACHE)}
+
+@app.get("/read")
+async def read_file(path: str):  # [SEC] path traversal (entrada não normalizada/validada)
+    with open(path, "r", encoding="utf-8") as f:
+        data = f.read()
+    return {"preview": data[:200]}  # [REVIEW] sem mascarar PII/segredos em saída
+
+if __name__ == "__main__":
+    # [SEC] expõe em todas as interfaces; sem TLS/reverso; reload para dev
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000, reload=True)

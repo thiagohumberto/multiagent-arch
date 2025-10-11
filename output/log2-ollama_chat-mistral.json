@@ -1,0 +1,81 @@
+{
+  "case_id": "log2",
+  "models": {
+    "code": "ollama_chat/mistral",
+    "security": "ollama/mistral",
+    "log": "ollama_chat/mistral"
+  },
+  "review": null,
+  "security": null,
+  "log": {
+    "summary": {
+      "overall_assessment": "Slow response times and high CPU usage detected. Payment service unavailable.",
+      "incident_severity": "MEDIUM",
+      "key_observations": [
+        "Endpoint /products está respondendo de forma lenta (1200ms)",
+        "Uso de CPU extremamente alto (97%)"
+      ],
+      "forward_to_security": [],
+      "time_window": {
+        "start": "2025-09-02 15:10:01",
+        "end": "2025-09-02 15:10:13"
+      },
+      "missing_context": []
+    },
+    "signals": {
+      "top_errors": [
+        "Payment service unavailable"
+      ],
+      "top_sources": [
+        "app"
+      ],
+      "latency_stats_ms": {
+        "p50": 101,
+        "p95": 512,
+        "p99": 1350,
+        "max": 1200
+      },
+      "peaks": []
+    },
+    "findings": [
+      {
+        "id": "L001",
+        "title": "Slow response times detected",
+        "category": "PERFORMANCE",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02 15:10:01/2025-09-02 15:10:13"
+        },
+        "description": "Endpoint /products está respondendo de forma lenta (1200ms).",
+        "why_it_matters": "Slow response times can negatively impact user experience and system performance.",
+        "recommendation": "Investigate the cause of slow response times for endpoint /products.",
+        "example_evidence": "",
+        "references": []
+      },
+      {
+        "id": "L002",
+        "title": "High CPU usage detected",
+        "category": "PERFORMANCE",
+        "severity": "HIGH",
+        "location": {
+          "source": "metrics",
+          "timestamp_range": "2025-09-02 15:10:10"
+        },
+        "description": "Uso de CPU extremamente alto (97%).",
+        "why_it_matters": "High CPU usage can lead to system instability and performance issues.",
+        "recommendation": "Identify the process causing high CPU usage and take appropriate action.",
+        "example_evidence": "",
+        "references": []
+      }
+    ],
+    "next_steps": [
+      "Investigate the cause of slow response times for endpoint /products",
+      "Identify the process causing high CPU usage"
+    ],
+    "suggested_queries": [
+      "Top sources with slow response times",
+      "Processes consuming high CPU resources"
+    ]
+  }
+}

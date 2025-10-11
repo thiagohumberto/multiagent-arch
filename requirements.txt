@@ -1,0 +1,13 @@
+pydub
+google-adk==1.6.1
+flask_cors
+Flask[async]
+requests
+litellm
+clear-html
+protobuf
+lxml
+clear_html
+pillow
+filetype
+python-dotenv

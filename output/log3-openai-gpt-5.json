@@ -1,0 +1,199 @@
+{
+  "case_id": "log3",
+  "models": {
+    "code": "openai/gpt-5",
+    "security": "openai/gpt-5",
+    "log": "openai/gpt-5"
+  },
+  "review": null,
+  "security": null,
+  "log": {
+    "summary": {
+      "overall_assessment": "Worker iniciou e processou jobs, porém apresentou falhas de integração (DB e API externa), alta memória (87–91%) e um reinício por CrashLoopBackOff. Após o restart, voltou a processar com sucesso, mas a pressão de memória persiste.",
+      "incident_severity": "MEDIUM",
+      "key_observations": [
+        "Erro ao conectar no banco: 'Database connection refused' durante job 101",
+        "Timeout ao chamar API externa durante job 102, com retry agendado",
+        "Reinício do pod por CrashLoopBackOff às 16:00:15",
+        "Memória alta reportada pelo kubelet: 91% e 87%",
+        "Após restart, job 103 completou com sucesso; job 104 iniciou"
+      ],
+      "forward_to_security": [],
+      "time_window": {
+        "start": "2025-09-02 16:00:01.001",
+        "end": "2025-09-02 16:00:21.300"
+      },
+      "missing_context": [
+        "Ambiente (prod/stg/dev) e criticidade do serviço",
+        "Limites/requests de CPU e memória do pod/container",
+        "Exit code e motivo do crash (logs anteriores ao restart)",
+        "SLO/SLA de latência de processamento de jobs",
+        "Detalhes do banco (endereço, porta, disponibilidade) e da API externa (timeouts, SLAs)",
+        "Histórico de restarts (quantidade e frequência) além desta janela"
+      ]
+    },
+    "signals": {
+      "top_errors": [
+        {
+          "message": "Database connection refused",
+          "count": 1,
+          "first_seen": "2025-09-02 16:00:05.500",
+          "source": "worker [worker-abc123]"
+        },
+        {
+          "message": "Timeout while calling external API",
+          "count": 1,
+          "first_seen": "2025-09-02 16:00:12.500",
+          "source": "worker [worker-abc123]"
+        }
+      ],
+      "top_sources": [
+        {
+          "source": "kubelet [node-1]",
+          "count": 10
+        },
+        {
+          "source": "worker [worker-abc123]",
+          "count": 10
+        }
+      ],
+      "latency_stats_ms": {
+        "p50": 2500,
+        "p95": 2500,
+        "p99": 2500,
+        "max": 2500
+      },
+      "peaks": [
+        {
+          "timestamp": "2025-09-02 16:00:10.111",
+          "note": "Memory usage 91% em worker-abc123"
+        },
+        {
+          "timestamp": "2025-09-02 16:00:12.500",
+          "note": "Timeout na chamada de API externa"
+        },
+        {
+          "timestamp": "2025-09-02 16:00:15.010",
+          "note": "Pod reiniciado por CrashLoopBackOff"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "id": "L001",
+        "title": "Pod reiniciado por CrashLoopBackOff",
+        "category": "RELIABILITY",
+        "severity": "HIGH",
+        "location": {
+          "source": "kubelet [node-1]",
+          "timestamp_range": "2025-09-02 16:00:15.010"
+        },
+        "description": "O kubelet reiniciou o pod worker-abc123 devido a CrashLoopBackOff. Houve alta de memória minutos antes.",
+        "why_it_matters": "CrashLoopBackOff indica instabilidade do container, potencial indisponibilidade temporária e perda/atraso no processamento de jobs.",
+        "recommendation": "Inspecionar o motivo do crash (exit code e stack) via logs anteriores ao restart; revisar limites/requests de memória e padrões de uso; validar sondas de liveness/readiness e política de restart; monitorar se há recorrência.",
+        "example_evidence": "2025-09-02 16:00:15,010 INFO kubelet [node-1] Pod worker-abc123 restarted due to CrashLoopBackOff",
+        "references": [
+          "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-states",
+          "https://kubernetes.io/docs/tasks/debug/debug-application/debug-crash-loop/"
+        ]
+      },
+      {
+        "id": "L002",
+        "title": "Falha de integração com banco de dados (connection refused)",
+        "category": "INTEGRATION",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "worker [worker-abc123]",
+          "timestamp_range": "2025-09-02 16:00:05.500"
+        },
+        "description": "Durante o processamento do job 101, a aplicação registrou 'Database connection refused' e efetuou retry.",
+        "why_it_matters": "Falhas de conexão ao DB geram retries, aumentam latência e risco de falha de jobs.",
+        "recommendation": "Verificar disponibilidade do serviço de DB, endpoint/porta, DNS e conectividade; revisar connection string e parâmetros de pool e timeout; observar métricas de erros e saturação do DB.",
+        "example_evidence": "2025-09-02 16:00:05,500 ERROR worker [worker-abc123] Database connection refused",
+        "references": []
+      },
+      {
+        "id": "L003",
+        "title": "Timeout em chamada a API externa durante job 102",
+        "category": "INTEGRATION",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "worker [worker-abc123]",
+          "timestamp_range": "2025-09-02 16:00:12.500"
+        },
+        "description": "A chamada à API externa expirou e o job 102 foi reagendado para retry.",
+        "why_it_matters": "Timeouts em upstream degradam throughput e podem causar backlog de jobs.",
+        "recommendation": "Checar status e latência da API externa; revisar timeouts, política de retry/backoff e limites de concorrência; considerar mecanismos de isolamento (circuit breaker) e métricas por endpoint.",
+        "example_evidence": "2025-09-02 16:00:12,500 ERROR worker [worker-abc123] Timeout while calling external API",
+        "references": []
+      },
+      {
+        "id": "L004",
+        "title": "Uso de memória elevado (87–91%) no pod",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "source": "kubelet [node-1]",
+          "timestamp_range": "2025-09-02 16:00:10.111/2025-09-02 16:00:20.200"
+        },
+        "description": "O kubelet reportou memória em 91% e 87% para o pod worker-abc123.",
+        "why_it_matters": "Pressão de memória aumenta o risco de OOM e instabilidade (reinícios), afetando disponibilidade e tempo de processamento.",
+        "recommendation": "Auditar perfil de memória da aplicação; alinhar requests/limits com o pico observado; configurar alertas próximos ao limite; avaliar HPA/VPA e redução de uso por job.",
+        "example_evidence": "2025-09-02 16:00:10,111 INFO kubelet [node-1] Memory usage for worker-abc123: 91%",
+        "references": []
+      },
+      {
+        "id": "L005",
+        "title": "Latência pontual de job (2.5s) acima do esperado desconhecido",
+        "category": "PERFORMANCE",
+        "severity": "LOW",
+        "location": {
+          "source": "worker [worker-abc123]",
+          "timestamp_range": "2025-09-02 16:00:07.003"
+        },
+        "description": "O job 101 levou 2.5s para processar após retry.",
+        "why_it_matters": "Sem SLO definido não é possível afirmar impacto, mas é um indício de degradação associada a retries/integrações.",
+        "recommendation": "Instrumentar métricas de duração por tipo de job, definir SLO (p95/p99) e correlacionar com falhas/retries de upstream.",
+        "example_evidence": "2025-09-02 16:00:07,003 WARNING worker [worker-abc123] Job id=101 took 2.5s to process",
+        "references": []
+      },
+      {
+        "id": "L006",
+        "title": "Gaps de observabilidade para correlação com chamadas externas",
+        "category": "OBSERVABILITY",
+        "severity": "LOW",
+        "location": {
+          "source": "worker/kubelet",
+          "timestamp_range": "2025-09-02 16:00:01.001/2025-09-02 16:00:21.300"
+        },
+        "description": "Há id de job nos logs, porém não há correlação explícita (trace/span) para chamadas ao DB e API externa.",
+        "why_it_matters": "Dificulta isolar a causa e medir impacto de integrações em cada job.",
+        "recommendation": "Propagar IDs de correlação para chamadas externas e coletar duração/erros por dependência; padronizar logs com request/trace id.",
+        "example_evidence": "Ausência de trace/span nos eventos de erro de DB/API externa.",
+        "references": []
+      }
+    ],
+    "next_steps": [
+      "Obter detalhes do crash: kubectl describe pod worker-abc123 e kubectl logs worker-abc123 -p para logs do container anterior",
+      "Verificar métricas de memória e limites: kubectl top pod worker-abc123 e revisar manifest (requests/limits) do Deployment/Job",
+      "Checar disponibilidade e conectividade do DB a partir do pod (DNS/porta/Service) e saúde do banco no período analisado",
+      "Verificar status/latência da API externa no período e revisar timeouts e política de retries/backoff do worker",
+      "Adicionar métricas de duração por job e por dependência (DB/API) e definir SLOs (p95/p99)",
+      "Monitorar reincidência de CrashLoopBackOff e configurar alerta para uso de memória acima de limiar",
+      "Reexecutar jobs falhados (101/102) conforme política de reprocessamento, após estabilização das dependências"
+    ],
+    "suggested_queries": [
+      "kubectl describe pod worker-abc123",
+      "kubectl logs worker-abc123 -p --since=30m",
+      "kubectl top pod worker-abc123",
+      "kubectl get events --field-selector involvedObject.name=worker-abc123 --sort-by=.lastTimestamp",
+      "kubectl get deploy,rs,pod -l app=worker -o wide",
+      "Prometheus: sum by(pod) (container_memory_usage_bytes{pod=\"worker-abc123\"})",
+      "Prometheus: rate(container_oom_events_total{pod=\"worker-abc123\"}[5m])",
+      "Logs (Elastic/Splunk): source=worker AND level=ERROR AND (\"Database connection refused\" OR \"Timeout while calling external API\")",
+      "Logs (Elastic/Splunk): source=worker AND \"Job id\" AND (\"took\" OR \"completed successfully\")",
+      "DB health: consultar métricas de conexões/erros no banco no intervalo 16:00–16:05",
+      "Upstream API: verificar painel de status/latência da API externa no intervalo 16:00–16:05"
+    ]
+  }
+}

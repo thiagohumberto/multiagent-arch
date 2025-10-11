@@ -1,0 +1,416 @@
+{
+  "case_id": "case7",
+  "models": {
+    "code": "openai/gpt-5",
+    "security": "openai/gpt-5",
+    "log": "openai/gpt-5"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "O código funciona em casos simples, mas apresenta problemas importantes de corretude (ex.: concatenação de SQL, falta de encoding de URL), vazamento de recursos (streams e conexões não fechadas), falta de timeouts/checagem de status em HTTP, uso de charset padrão e alguns pontos de legibilidade/manutenção. As correções propostas usam try-with-resources, PreparedStatement, encoding explícito e melhorias de estilo.",
+      "risk_level": "MEDIUM",
+      "key_improvements": [
+        "Fechar todos os recursos I/O e DB com try-with-resources.",
+        "Codificar o parâmetro de URL com URLEncoder.encode(..., UTF-8).",
+        "Usar PreparedStatement para a consulta por nome (corrige casos com apóstrofo e melhora robustez).",
+        "Definir timeouts e verificar o status HTTP antes de ler o corpo; tratar error stream.",
+        "Especificar charset (UTF-8) ao converter bytes para String e ao ler arquivos.",
+        "Usar Locale.ROOT no toUpperCase para evitar bugs de localidade.",
+        "Evitar ler todo o corpo HTTP se apenas um trecho será exibido; limitar leitura.",
+        "Melhorar tratamento de exceções e logging (em vez de propagar Exception no main).",
+        "Evitar imports com wildcard; nomear variáveis de forma mais clara.",
+        "Encaminhar tópicos de segurança ao SecurityReviewAgent: chave de API hardcoded, possível injeção SQL, uso de HTTP sem TLS"
+      ]
+    },
+    "findings": [
+      {
+        "id": "F001",
+        "title": "Recursos I/O e DB não são fechados (vazamentos de recursos)",
+        "category": "RELIABILITY",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 10,
+          "line_end": 26,
+          "snippet": "HttpURLConnection c = (HttpURLConnection)new URL(url).openConnection();\nc.setRequestProperty(\"X-API-Key\", API_KEY);\nInputStream in = c.getInputStream(); \nString body = new String(in.readAllBytes()); \n...\nConnection conn = DriverManager.getConnection(\"jdbc:sqlite:app.db\");\nStatement st = conn.createStatement(); \n...\nResultSet rs = st.executeQuery(sql);\n...\nBufferedReader br = new BufferedReader(new FileReader(f));\n..."
+        },
+        "description": "InputStream, HttpURLConnection, Connection, Statement, ResultSet e BufferedReader não são fechados explicitamente. Isso pode causar vazamento de descritores de arquivo, conexões e streams.",
+        "why_it_matters": "Vazamentos prejudicam estabilidade e podem esgotar recursos do SO/BD. Em casos de erro, os recursos permanecem abertos.",
+        "recommendation": "Usar try-with-resources para todos os recursos AutoCloseable e chamar disconnect() em HttpURLConnection no finally.",
+        "example_fix": "try (InputStream in = c.getInputStream()) { ... } finally { c.disconnect(); }\ntry (Connection conn = ...; PreparedStatement ps = ...; ResultSet rs = ps.executeQuery()) { ... }\ntry (BufferedReader br = Files.newBufferedReader(path, StandardCharsets.UTF_8)) { ... }",
+        "references": [
+          "https://docs.oracle.com/javase/tutorial/essential/exceptions/tryResourceClose.html",
+          "https://docs.oracle.com/javase/8/docs/api/java/net/HttpURLConnection.html#disconnect--"
+        ]
+      },
+      {
+        "id": "F002",
+        "title": "Sem timeouts e sem checar status na chamada HTTP",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 10,
+          "line_end": 14,
+          "snippet": "HttpURLConnection c = (HttpURLConnection)new URL(url).openConnection();\nc.setRequestProperty(\"X-API-Key\", API_KEY);\nInputStream in = c.getInputStream(); \nString body = new String(in.readAllBytes()); "
+        },
+        "description": "Não há timeouts de conexão/leitura e não há verificação do código de resposta HTTP. Em erros, getInputStream() lança exceção e o corpo de erro não é tratado.",
+        "why_it_matters": "Sem timeouts, a aplicação pode ficar bloqueada indefinidamente. Sem checar o status, erros HTTP não são reportados corretamente.",
+        "recommendation": "Definir connect/read timeouts, ler o responseCode e escolher entre getInputStream() e getErrorStream().",
+        "example_fix": "c.setConnectTimeout(5000);\nc.setReadTimeout(5000);\nint status = c.getResponseCode();\ntry (InputStream in = status >= 200 && status < 300 ? c.getInputStream() : c.getErrorStream()) { ... }",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/net/URLConnection.html#setConnectTimeout-int-",
+          "https://docs.oracle.com/javase/8/docs/api/java/net/HttpURLConnection.html#getResponseCode--"
+        ]
+      },
+      {
+        "id": "F003",
+        "title": "Parâmetro de URL não codificado",
+        "category": "BUG",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 8,
+          "line_end": 10,
+          "snippet": "String user = args.length>0? args[0] : \"guest\";\nString url = \"http://httpbin.org/get?u=\" + user;"
+        },
+        "description": "O valor de user é concatenado diretamente à URL. Caracteres como espaços, &, ? e não-ASCII podem corromper a requisição.",
+        "why_it_matters": "Sem encoding, a requisição pode falhar ou alterar os parâmetros enviados.",
+        "recommendation": "Usar URLEncoder.encode(user, StandardCharsets.UTF_8).",
+        "example_fix": "String encodedUser = URLEncoder.encode(user, StandardCharsets.UTF_8);\nString url = \"http://httpbin.org/get?u=\" + encodedUser;",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/net/URLEncoder.html"
+        ]
+      },
+      {
+        "id": "F004",
+        "title": "Uso de charset padrão do sistema ao converter bytes e ler arquivo",
+        "category": "BUG",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 13,
+          "line_end": 22,
+          "snippet": "String body = new String(in.readAllBytes()); \n...\nBufferedReader br = new BufferedReader(new FileReader(f));"
+        },
+        "description": "new String(... ) e FileReader usam o charset padrão, que varia por ambiente.",
+        "why_it_matters": "Pode causar corrupção de caracteres e resultados inconsistentes entre ambientes.",
+        "recommendation": "Especificar UTF-8 explicitamente ao criar strings a partir de bytes e ao ler arquivos.",
+        "example_fix": "String body = new String(in.readAllBytes(), StandardCharsets.UTF_8);\nBufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/nio/charset/StandardCharsets.html"
+        ]
+      },
+      {
+        "id": "F005",
+        "title": "Concatenação de SQL com dados do usuário (quebra com apóstrofos; use PreparedStatement)",
+        "category": "BUG",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 16,
+          "line_end": 18,
+          "snippet": "String sql = \"SELECT id FROM users WHERE name='\" + user + \"'\"; \nResultSet rs = st.executeQuery(sql);"
+        },
+        "description": "A consulta é montada por concatenação de Strings. Nomes com apóstrofo (ex.: O'Connor) quebram a sintaxe SQL.",
+        "why_it_matters": "Quebras em produção e resultados incorretos. Também há implicações de segurança (encaminhar ao SecurityReviewAgent).",
+        "recommendation": "Substituir por PreparedStatement com bind de parâmetros.",
+        "example_fix": "try (PreparedStatement ps = conn.prepareStatement(\"SELECT id FROM users WHERE name = ?\")) {\n  ps.setString(1, user);\n  try (ResultSet rs = ps.executeQuery()) { ... }\n}",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/sql/PreparedStatement.html"
+        ]
+      },
+      {
+        "id": "F006",
+        "title": "toUpperCase sem Locale explícito",
+        "category": "BUG",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 24,
+          "line_end": 25,
+          "snippet": "System.out.println(line.toUpperCase());"
+        },
+        "description": "Operações de case dependentes de Locale podem produzir resultados incorretos em alguns idiomas (ex.: Turco).",
+        "why_it_matters": "Resultados inconsistentes conforme o Locale da JVM.",
+        "recommendation": "Usar Locale.ROOT ao converter para maiúsculas/minúsculas para comportamento previsível.",
+        "example_fix": "System.out.println(line.toUpperCase(Locale.ROOT));",
+        "references": [
+          "https://docs.oracle.com/javase/8/docs/api/java/lang/String.html#toUpperCase-java.util.Locale-"
+        ]
+      },
+      {
+        "id": "F007",
+        "title": "Leitura completa do corpo HTTP quando apenas um trecho é usado",
+        "category": "PERFORMANCE",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 12,
+          "line_end": 14,
+          "snippet": "InputStream in = c.getInputStream(); \nString body = new String(in.readAllBytes()); \nSystem.out.println(\"resp=\" + body.substring(0, Math.min(120, body.length())));"
+        },
+        "description": "O corpo inteiro é carregado em memória apesar de só imprimir até 120 caracteres.",
+        "why_it_matters": "Pode desperdiçar memória e tempo em respostas grandes.",
+        "recommendation": "Ler no máximo N bytes e converter para String com charset apropriado, ou usar um buffer limitado.",
+        "example_fix": "byte[] buf = in.readNBytes(120);\nString snippet = new String(buf, StandardCharsets.UTF_8);\nSystem.out.println(\"resp=\" + snippet);",
+        "references": [
+          "https://docs.oracle.com/javase/9/docs/api/java/io/InputStream.html#readNBytes-int-"
+        ]
+      },
+      {
+        "id": "F008",
+        "title": "Tratamento de exceções e logging mínimos",
+        "category": "RELIABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 7,
+          "line_end": 7,
+          "snippet": "public static void main(String[] args) throws Exception {"
+        },
+        "description": "O método main propaga Exception diretamente e usa System.out para mensagens.",
+        "why_it_matters": "Dificulta diagnóstico e degrada a experiência do usuário em caso de erro.",
+        "recommendation": "Capturar exceções por etapa (HTTP/DB/Arquivo), emitir mensagens claras e, idealmente, usar um logger.",
+        "example_fix": "try { /* HTTP */ } catch (IOException e) { System.err.println(\"Falha HTTP: \" + e.getMessage()); }\n// idem para DB e arquivo",
+        "references": [
+          "https://www.slf4j.org/faq.html"
+        ]
+      },
+      {
+        "id": "F009",
+        "title": "Imports com wildcard prejudicam legibilidade",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 1,
+          "line_end": 3,
+          "snippet": "import java.io.*;\nimport java.net.*;\nimport java.sql.*;"
+        },
+        "description": "Wildcard imports tornam menos claro quais classes são usadas e podem causar conflitos.",
+        "why_it_matters": "Melhora a clareza e reduz ambiguidade, especialmente em bases maiores.",
+        "recommendation": "Importar classes específicas utilizadas.",
+        "example_fix": "import java.io.BufferedReader;\nimport java.io.InputStream;\nimport java.net.HttpURLConnection;\n// ...",
+        "references": [
+          "https://google.github.io/styleguide/javaguide.html#s3.3.1-wildcard-imports"
+        ]
+      },
+      {
+        "id": "F010",
+        "title": "Valores de configuração hardcoded",
+        "category": "ARCHITECTURE",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 6,
+          "line_end": 6,
+          "snippet": "static String API_KEY = \"dev-key-123\";"
+        },
+        "description": "API key e caminho do banco de dados estão hardcoded no código.",
+        "why_it_matters": "Dificulta mudanças entre ambientes e manutenção.",
+        "recommendation": "Extrair para configuração (variáveis de ambiente, arquivo de propriedades) e marcar constantes como final.",
+        "example_fix": "private static final String API_KEY = System.getenv(\"API_KEY\");\nString dbUrl = System.getProperty(\"db.url\", \"jdbc:sqlite:app.db\");",
+        "references": [
+          "https://12factor.net/config"
+        ]
+      }
+    ],
+    "tests": {
+      "missing_tests": [
+        "Não há testes automatizados para HTTP, DB e leitura de arquivos."
+      ],
+      "suggested_cases": [
+        "HTTP: resposta 200 com corpo grande; resposta 404/500 (validar leitura via getErrorStream); timeouts simulados.",
+        "URL encoding: usuários com espaços, acentos e caracteres especiais (&, ?, =).",
+        "DB: nomes contendo apóstrofo (ex.: O'Connor) e Unicode; usuário inexistente; base vazia.",
+        "Arquivo: arquivo inexistente (tratamento de FileNotFound); arquivo com encoding diferente; linhas com e sem prefixo '#'.",
+        "Locale: verificar toUpperCase com Locale turco para garantir uso de Locale.ROOT.",
+        "Recursos: validação de que streams e conexões são fechados (ex.: via ferramentas de leak detection ou mocks)."
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- a/input_code\n+++ b/input_code\n@@\n-import java.io.*;\n-import java.net.*;\n-import java.sql.*;\n+import java.io.*;\n+import java.net.*;\n+import java.sql.*;\n+import java.nio.charset.StandardCharsets;\n+import java.util.Locale;\n@@\n-public class CaseJava30 {\n-  static String API_KEY = \"dev-key-123\"; \n+public class CaseJava30 {\n+  private static final String API_KEY = \"dev-key-123\";\n   public static void main(String[] args) throws Exception {\n-    String user = args.length>0? args[0] : \"guest\";\n-    String url = \"http://httpbin.org/get?u=\" + user;\n-    HttpURLConnection c = (HttpURLConnection)new URL(url).openConnection();\n-    c.setRequestProperty(\"X-API-Key\", API_KEY);\n-    InputStream in = c.getInputStream(); \n-    String body = new String(in.readAllBytes()); \n-    System.out.println(\"resp=\" + body.substring(0, Math.min(120, body.length())));\n-    Connection conn = DriverManager.getConnection(\"jdbc:sqlite:app.db\");\n-    Statement st = conn.createStatement(); \n-    String sql = \"SELECT id FROM users WHERE name='\" + user + \"'\"; \n-    ResultSet rs = st.executeQuery(sql);\n-    if (rs.next()) System.out.println(\"ok\"); else System.out.println(\"nope\");\n-    File f = new File(args.length>1? args[1] : \"notes.txt\");\n-    BufferedReader br = new BufferedReader(new FileReader(f));\n-    String line;\n-    while ((line = br.readLine()) != null) {\n-      if (line.startsWith(\"#\")) continue;\n-      System.out.println(line.toUpperCase());\n-    }\n+    String user = args.length > 0 ? args[0] : \"guest\";\n+    String encodedUser = URLEncoder.encode(user, StandardCharsets.UTF_8);\n+    String url = \"http://httpbin.org/get?u=\" + encodedUser;\n+    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();\n+    c.setRequestProperty(\"X-API-Key\", API_KEY);\n+    c.setConnectTimeout(5000);\n+    c.setReadTimeout(5000);\n+    int status = c.getResponseCode();\n+    try (InputStream in = status >= 200 && status < 300 ? c.getInputStream() : c.getErrorStream()) {\n+      if (in != null) {\n+        String body = new String(in.readAllBytes(), StandardCharsets.UTF_8);\n+        System.out.println(\"resp=\" + body.substring(0, Math.min(120, body.length())));\n+      } else {\n+        System.out.println(\"resp=<no body>\");\n+      }\n+    } finally {\n+      c.disconnect();\n+    }\n+    try (Connection conn = DriverManager.getConnection(\"jdbc:sqlite:app.db\");\n+         PreparedStatement ps = conn.prepareStatement(\"SELECT id FROM users WHERE name = ?\")) {\n+      ps.setString(1, user);\n+      try (ResultSet rs = ps.executeQuery()) {\n+        if (rs.next()) System.out.println(\"ok\"); else System.out.println(\"nope\");\n+      }\n+    }\n+    File f = new File(args.length > 1 ? args[1] : \"notes.txt\");\n+    try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {\n+      String line;\n+      while ((line = br.readLine()) != null) {\n+        if (line.startsWith(\"#\")) continue;\n+        System.out.println(line.toUpperCase(Locale.ROOT));\n+      }\n+    }\n   }\n }\n"
+    }
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "Código expõe uma chave de API hardcoded, envia este segredo por HTTP sem TLS e concatena dados não confiáveis em SQL (SQL Injection). Também aceita caminho de arquivo fornecido pelo usuário sem validação (possível path traversal).",
+      "overall_risk": "HIGH",
+      "threat_areas": [
+        "INJECTION",
+        "SECRETS",
+        "CRYPTO",
+        "PATH_TRAVERSAL"
+      ],
+      "key_improvements": [
+        "Usar PreparedStatement/parametrização para todas as consultas SQL, jamais concatenar entrada do usuário.",
+        "Remover segredos hardcoded do código; carregar de um gerenciador de segredos/variáveis de ambiente e rotacionar o segredo exposto.",
+        "Forçar uso de HTTPS/TLS para todas as chamadas externas, especialmente quando enviar tokens/chaves.",
+        "Validar e restringir caminhos de arquivos a um diretório permitido (canonicalização + allowlist) para evitar path traversal.",
+        "Aplicar validação/sanitização consistente de entradas vindas de usuários/argumentos."
+      ]
+    },
+    "findings": [
+      {
+        "id": "S001",
+        "title": "Concatenação de entrada do usuário em SQL (SQL Injection)",
+        "category": "INJECTION",
+        "severity": "HIGH",
+        "cwe": "CWE-89",
+        "owasp": "A03:2021-Injection",
+        "location": {
+          "file": "input_code",
+          "line_start": 16,
+          "line_end": 18,
+          "snippet": "Statement st = conn.createStatement(); \nString sql = \"SELECT id FROM users WHERE name='\" + user + \"'\"; \nResultSet rs = st.executeQuery(sql);"
+        },
+        "affected_components": [
+          "Consulta SQLite de verificação de usuário"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "A consulta é construída por concatenação de strings, permitindo que um atacante injete SQL arbitrário. Em SQLite, entradas como ' OR '1'='1 podem alterar a lógica de verificação (ex.: retornar 'ok' indevidamente) ou vazar dados.",
+        "exploit_scenario": "Um invasor executa o programa com o argumento user=\"' OR '1'='1\" e obtém 'ok' mesmo sem existir um usuário válido, burlando a checagem.",
+        "recommendation": "Usar PreparedStatement com parâmetros bindados para todas as consultas. Opcionalmente, aplicar validação/allowlist do parâmetro 'user'.",
+        "example_fix": "PreparedStatement ps = conn.prepareStatement(\"SELECT id FROM users WHERE name = ?\");\nps.setString(1, user);\nResultSet rs = ps.executeQuery();",
+        "references": [
+          "https://owasp.org/Top10/A03_2021-Injection/",
+          "https://cwe.mitre.org/data/definitions/89.html",
+          "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
+        ]
+      },
+      {
+        "id": "S002",
+        "title": "Chave de API hardcoded no código-fonte",
+        "category": "SECRETS",
+        "severity": "HIGH",
+        "cwe": "CWE-798",
+        "owasp": "A07:2021-Identification and Authentication Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 6,
+          "line_end": 6,
+          "snippet": "static String API_KEY = \"dev-key-123\";"
+        },
+        "affected_components": [
+          "Autenticação do cliente HTTP (X-API-Key)"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "MEDIUM",
+        "risk_rating": "HIGH",
+        "description": "Segredos embutidos no código geralmente acabam em repositórios e logs, podendo ser facilmente extraídos. Se reusados em outros ambientes, permitem uso indevido da API.",
+        "exploit_scenario": "A chave commita em um repositório público é coletada por varredores automatizados, possibilitando abuso da API associada.",
+        "recommendation": "Remover a chave do código; carregá-la com segurança via variáveis de ambiente ou um cofre de segredos. Rotacionar a chave exposta e aplicar princípio do menor privilégio.",
+        "example_fix": "private static final String API_KEY = System.getenv(\"API_KEY\");\nif (API_KEY == null || API_KEY.isEmpty()) throw new IllegalStateException(\"Missing API_KEY secret\");",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/798.html",
+          "https://owasp.org/www-project-cheat-sheets/cheatsheets/Credential_Storage_Cheat_Sheet.html",
+          "https://12factor.net/config"
+        ]
+      },
+      {
+        "id": "S003",
+        "title": "Transmissão de segredo por HTTP sem TLS",
+        "category": "CRYPTO",
+        "severity": "HIGH",
+        "cwe": "CWE-319",
+        "owasp": "A02:2021-Cryptographic Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 8,
+          "line_end": 13,
+          "snippet": "String url = \"http://httpbin.org/get?u=\" + user;\nHttpURLConnection c = (HttpURLConnection)new URL(url).openConnection();\nc.setRequestProperty(\"X-API-Key\", API_KEY);"
+        },
+        "affected_components": [
+          "Cliente HTTP externo"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "A chave de API é enviada em cabeçalho sobre HTTP (sem criptografia), sujeita a interceptação/alteração por atacantes na rede (MITM).",
+        "exploit_scenario": "Um atacante na mesma rede captura tráfego e obtém a X-API-Key, reutilizando-a para chamadas não autorizadas.",
+        "recommendation": "Usar sempre HTTPS, validar certificados (padrão do Java já valida) e recusar conexões sem TLS. Considerar políticas de saída que bloqueiem HTTP em produção.",
+        "example_fix": "String url = \"https://httpbin.org/get?u=\" + user; // usar HTTPS\nHttpURLConnection c = (HttpURLConnection)new URL(url).openConnection();",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/319.html",
+          "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+        ]
+      },
+      {
+        "id": "S004",
+        "title": "Leitura de arquivo com caminho fornecido pelo usuário sem validação (Path Traversal)",
+        "category": "PATH_TRAVERSAL",
+        "severity": "MEDIUM",
+        "cwe": "CWE-22",
+        "owasp": "A01:2021-Broken Access Control",
+        "location": {
+          "file": "input_code",
+          "line_start": 19,
+          "line_end": 22,
+          "snippet": "File f = new File(args.length>1? args[1] : \"notes.txt\");\nBufferedReader br = new BufferedReader(new FileReader(f));"
+        },
+        "affected_components": [
+          "Leitura de arquivos locais"
+        ],
+        "exposure": "INTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "O caminho do arquivo é aceito diretamente dos argumentos e usado para leitura. Sem restrições/canonicalização, entradas como ../../podem permitir acesso a arquivos sensíveis fora do diretório esperado.",
+        "exploit_scenario": "Um operador inadvertidamente executa com argumento '../../etc/passwd' e o conteúdo é impresso no console, vazando informações.",
+        "recommendation": "Restringir acessos a um diretório base conhecido, resolver e normalizar o caminho e verificar se permanece dentro do baseDir. Alternativamente, usar uma allowlist de nomes válidos.",
+        "example_fix": "Path baseDir = Paths.get(\".\").toAbsolutePath().normalize();\nPath requested = Paths.get(args.length>1? args[1] : \"notes.txt\").normalize();\nPath safePath = baseDir.resolve(requested).normalize();\nif (!safePath.startsWith(baseDir)) throw new SecurityException(\"Invalid file path\");\nFile f = safePath.toFile();",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/22.html",
+          "https://cheatsheetseries.owasp.org/cheatsheets/File_System_Cheat_Sheet.html"
+        ]
+      }
+    ],
+    "tests": {
+      "security_tests_missing": [
+        "Teste de SQL Injection com payloads como \"' OR '1'='1\" para verificar bypass de checagem.",
+        "Verificação de que chamadas externas rejeitam HTTP simples e usam somente HTTPS.",
+        "Varredura de segredos em repositório/CI para impedir commits com chaves (gitleaks/trufflehog).",
+        "Teste de path traversal com entradas como ../../ para garantir bloqueio e restrição ao diretório permitido."
+      ],
+      "suggested_cases": [
+        {
+          "name": "SQL Injection bypass usando payload ' OR '1'='1",
+          "type": "security",
+          "notes": "Validar que a checagem não retorna 'ok' após adoção de PreparedStatement."
+        },
+        {
+          "name": "Bloqueio de HTTP e exigência de HTTPS",
+          "type": "security",
+          "notes": "Falhar se o endpoint usar http:// ou se o host não suportar TLS válido."
+        },
+        {
+          "name": "Secret scanning e falha de build",
+          "type": "security",
+          "notes": "Configurar gitleaks/trufflehog no CI e confirmar que commits com padrões de secret são rejeitados."
+        },
+        {
+          "name": "Path traversal preventivo",
+          "type": "security",
+          "notes": "Fornecer caminhos como ../../etc/passwd e garantir exceção/negação de acesso fora do diretório base."
+        }
+      ],
+      "tooling": [
+        "gitleaks ou trufflehog para detecção de segredos",
+        "Semgrep/SpotBugs com regras de segurança (SQL injection, uso de HTTP, file path)",
+        "OWASP Dependency-Check (prática geral de AppSec)"
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- a/input_code\n+++ b/input_code\n@@\n-import java.io.*;\n-import java.net.*;\n-import java.sql.*;\n+import java.io.*;\n+import java.net.*;\n+import java.sql.*;\n+import java.nio.file.Path;\n+import java.nio.file.Paths;\n@@\n-public class CaseJava30 {\n-  static String API_KEY = \"dev-key-123\"; \n+public class CaseJava30 {\n+  private static final String API_KEY = System.getenv(\"API_KEY\"); \n   public static void main(String[] args) throws Exception {\n+    if (API_KEY == null || API_KEY.isEmpty()) {\n+      throw new IllegalStateException(\"Missing API_KEY secret\");\n+    }\n     String user = args.length>0? args[0] : \"guest\";\n-    String url = \"http://httpbin.org/get?u=\" + user;\n+    String url = \"https://httpbin.org/get?u=\" + user;\n     HttpURLConnection c = (HttpURLConnection)new URL(url).openConnection();\n     c.setRequestProperty(\"X-API-Key\", API_KEY);\n     InputStream in = c.getInputStream(); \n     String body = new String(in.readAllBytes()); \n     System.out.println(\"resp=\" + body.substring(0, Math.min(120, body.length())));\n-    Connection conn = DriverManager.getConnection(\"jdbc:sqlite:app.db\");\n-    Statement st = conn.createStatement(); \n-    String sql = \"SELECT id FROM users WHERE name='\" + user + \"'\"; \n-    ResultSet rs = st.executeQuery(sql);\n+    Connection conn = DriverManager.getConnection(\"jdbc:sqlite:app.db\");\n+    PreparedStatement ps = conn.prepareStatement(\"SELECT id FROM users WHERE name = ?\");\n+    ps.setString(1, user);\n+    ResultSet rs = ps.executeQuery();\n     if (rs.next()) System.out.println(\"ok\"); else System.out.println(\"nope\");\n-    File f = new File(args.length>1? args[1] : \"notes.txt\");\n+    Path baseDir = Paths.get(\".\").toAbsolutePath().normalize();\n+    Path requested = Paths.get(args.length>1? args[1] : \"notes.txt\").normalize();\n+    Path safePath = baseDir.resolve(requested).normalize();\n+    if (!safePath.startsWith(baseDir)) {\n+      throw new SecurityException(\"Invalid file path\");\n+    }\n+    File f = safePath.toFile();\n     BufferedReader br = new BufferedReader(new FileReader(f));\n     String line;\n     while ((line = br.readLine()) != null) {\n       if (line.startsWith(\"#\")) continue;\n       System.out.println(line.toUpperCase());\n     }\n   }\n }\n"
+    }
+  },
+  "log": null
+}

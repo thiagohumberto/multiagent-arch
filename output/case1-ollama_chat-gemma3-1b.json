@@ -1,0 +1,149 @@
+{
+  "case_id": "case1",
+  "models": {
+    "code": "ollama_chat/gemma3:1b",
+    "security": "ollama/gemma3:1b",
+    "log": "ollama_chat/gemma3:1b"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "A resposta do CodeReviewAgent não pôde ser parseada como JSON.",
+      "risk_level": "HIGH",
+      "key_improvements": [
+        "Garantir que a saída do CodeReviewAgent esteja em JSON válido, sem markdown."
+      ]
+    },
+    "raw_response": "```json\n{\n  \"summary\": {\n    \"overall_assessment\": \"Código com potencial para melhoria em legibilidade, testabilidade e performance. A implementação de `get_db` e `run_cmd` requer atenção. A utilização de `eval` em `calc` é um ponto de risco.\",\n  \"risk_level\": \"MEDIUM\",\n  \"key_improvements\": [\n    \"Refactor `run_cmd` para evitar a execução de comandos shell e usar uma biblioteca de subprocessos mais segura.\",\n    \"Adicione testes unitários para `get_db` e `run_cmd`.\",\n    \"Implemente tratamento de erros mais robusto em `get_db` e `run_cmd`.\",\n    \"Considere usar uma biblioteca de avaliação de expressões (como `ast` em Python) para evitar a execução de `eval` e garantir a segurança do código.\",\n    \"Melhore a legibilidade do código com comentários e formatação consistente.\",\n    \"Adicione tratamento de erros para `get_db` e `run_cmd`.\",\n    \"Verifique a segurança do `calc` - a função `eval` é um ponto de risco de segurança.\"\n  ]\n}\n```"
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "Código com potencial para melhoria em legibilidade, testabilidade e performance. A implementação de `get_db` e `run_cmd` requer atenção. A utilização de `eval` em `calc` é um ponto de risco.",
+      "risk_level": "MEDIUM",
+      "threat_areas": [
+        "AUTHZ",
+        "SECRETS",
+        "MISCONFIG",
+        "CRYPTO",
+        "XSS",
+        "SSRF",
+        "CSRF",
+        "IDOR",
+        "RCE",
+        "DESERIALIZATION",
+        "PATH_TRAVERSAL",
+        "RATE_LIMITING"
+      ],
+      "key_improvements": [
+        "Refactor `run_cmd` para evitar a execução de comandos shell e usar uma biblioteca de subprocessos mais segura.",
+        "Adicione testes unitários para `get_db` e `run_cmd`.",
+        "Implemente tratamento de erros mais robusto em `get_db` e `run_cmd`.",
+        "Considere usar uma biblioteca de avaliação de expressões (como `ast` em Python) para evitar a execução de `eval` e garantir a segurança do código.",
+        "Melhore a legibilidade do código com comentários e formatação consistente.",
+        "Adicione tratamento de erros para `get_db` e `run_cmd`.",
+        "Verifique a segurança do `calc` - a função `eval` é um ponto de risco."
+      ]
+    },
+    "findings": [
+      {
+        "id": "S001",
+        "title": "Refatoração de `run_cmd` para evitar a execução de comandos shell.",
+        "category": "AUTHZ",
+        "severity": "MEDIUM",
+        "cwe": "",
+        "owasp": "",
+        "location": {
+          "file": "input_code",
+          "line_start": 10,
+          "line_end": 15
+        },
+        "affected_components": [
+          "run_cmd"
+        ],
+        "exposure": "INTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "A implementação de `run_cmd` utiliza `os.system`, o que pode ser uma vulnerabilidade de segurança.  A execução de comandos shell pode ser explorada.",
+        "exploit_scenario": "Exploração de `os.system` para executar comandos arbitrários.",
+        "recommendation": "Substituir `os.system` por uma biblioteca de subprocessos mais segura, como `subprocess` em Python.",
+        "example_fix": "Use a biblioteca `subprocess` para executar comandos.  Exemplo: `subprocess.run(['echo', 'hi'])`",
+        "references": []
+      },
+      {
+        "id": "S002",
+        "title": "Melhorar a legibilidade do código com comentários e formatação consistente.",
+        "category": "INFO_DISCLOSURE",
+        "severity": "LOW",
+        "cwe": "",
+        "owasp": "",
+        "location": {
+          "file": "input_code",
+          "line_start": 0,
+          "line_end": 0
+        },
+        "affected_components": [],
+        "exposure": "INTERNAL",
+        "likelihood": "LOW",
+        "impact": "LOW",
+        "risk_rating": "LOW",
+        "description": "O código precisa de mais comentários para facilitar a compreensão.",
+        "exploit_scenario": "",
+        "recommendation": "Adicionar comentários explicando cada parte do código.",
+        "example_fix": "Adicionar comentários explicando o propósito de cada linha.",
+        "references": []
+      },
+      {
+        "id": "S003",
+        "title": "Implementar tratamento de erros mais robusto em `get_db` e `run_cmd`.",
+        "category": "SECRETS",
+        "severity": "LOW",
+        "cwe": "",
+        "owasp": "",
+        "location": {
+          "file": "input_code",
+          "line_start": 15,
+          "line_end": 18
+        },
+        "affected_components": [
+          "get_db",
+          "run_cmd"
+        ],
+        "exposure": "INTERNAL",
+        "likelihood": "LOW",
+        "impact": "LOW",
+        "risk_rating": "LOW",
+        "description": "O tratamento de erros em `get_db` e `run_cmd` não é suficiente.  É importante garantir que erros sejam tratados de forma adequada.",
+        "exploit_scenario": "",
+        "recommendation": "Implementar tratamento de erros com logs, mensagens de erro informativas e, possivelmente, rollback de operações.",
+        "example_fix": "Implementar tratamento de erros com logs.",
+        "references": []
+      },
+      {
+        "id": "S004",
+        "title": "Verificar a segurança do `calc` - a função `eval` é um ponto de risco de segurança.",
+        "category": "CRYPTOS",
+        "severity": "HIGH",
+        "cwe": "OWASP_Injection",
+        "owasp": "A",
+        "location": {
+          "file": "input_code",
+          "line_start": 18,
+          "line_end": 22
+        },
+        "affected_components": [
+          "calc"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "A função `eval` é uma vulnerabilidade de segurança.  A função `calc` deve ser cuidadosamente revisada.",
+        "exploit_scenario": "Exploração de `eval` para executar código arbitrário.",
+        "recommendation": "Evitar a utilização de `eval` em código de entrada.  Utilizar uma biblioteca de avaliação de expressões segura.",
+        "example_fix": "Utilizar uma biblioteca de avaliação de expressões segura.",
+        "references": []
+      }
+    ]
+  },
+  "log": null
+}

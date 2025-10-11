@@ -1,0 +1,15 @@
+2025-09-02 14:02:11,145 INFO [werkzeug]  * Running on http://127.0.0.1:5000/
+2025-09-02 14:02:15,210 INFO [app] Request received: GET /users/42
+2025-09-02 14:02:15,415 ERROR [app] Database connection timeout after 5s  # [LOG] DB está com problema recorrente (timeouts em /users/42)
+2025-09-02 14:02:20,005 INFO [app] Request received: POST /login
+2025-09-02 14:02:20,107 WARNING [app] Slow response: 850ms for /login  # [LOG] Endpoint /login apresentou lentidão
+2025-09-02 14:02:25,412 INFO [app] Request received: GET /users/42
+2025-09-02 14:02:25,510 ERROR [app] Database connection timeout after 5s  # [LOG] DB está com problema recorrente (timeouts em /users/42)
+2025-09-02 14:02:30,111 INFO [app] Request received: GET /metrics
+2025-09-02 14:02:30,115 INFO [metrics] Memory usage: 92%  # [LOG] Uso de memória muito alto (92%)
+2025-09-02 14:02:35,220 INFO [app] Request received: POST /orders
+2025-09-02 14:02:35,321 INFO [app] Response 500 Internal Server Error for /orders  # [LOG] Endpoint /orders retornou erro 500
+2025-09-02 14:02:40,128 INFO [app] Request received: GET /v1/legacy
+2025-09-02 14:02:40,129 WARNING [app] Deprecated endpoint /v1/legacy accessed  # [LOG] Endpoint legado /v1/legacy ainda está em uso
+2025-09-02 14:02:45,450 INFO [app] Request received: GET /users/42
+2025-09-02 14:02:45,551 ERROR [app] Database connection timeout after 5s  # [LOG] DB está com problema recorrente (timeouts em /users/42)

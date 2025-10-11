@@ -1,0 +1,27 @@
+import sqlite3, subprocess, hashlib
+from flask import Flask, request
+
+app = Flask(__name__)
+app.config["DEBUG"] = True                 # [SEC] debug ligado em prod
+SECRET = "token-123"                       # [SEC] segredo hardcoded
+
+def db(): return sqlite3.connect("app.db") # [REVIEW] conexão direta sem pool/contexto
+
+@app.get("/login")
+def login():
+    user = request.args.get("u", "")       # [REVIEW] sem validação/rate limit
+    pwd  = request.args.get("p", "")
+    h = hashlib.md5(pwd.encode()).hexdigest()     # [SEC] hash fraco (MD5)
+    sql = f"SELECT id FROM users WHERE user='{user}' AND pass='{h}'"  # [SEC] SQLi por concatenação
+    cur = db().cursor(); cur.execute(sql); row = cur.fetchone()
+    return {"ok": bool(row)}               # [REVIEW] sem auditoria/log
+
+@app.get("/run")
+def run():
+    cmd = request.args.get("cmd", "echo hi")      # [SEC] RCE: entrada controlada
+    if "safe" in cmd: print("ok")                 # [REVIEW] checagem ingênua
+    out = subprocess.check_output(cmd, shell=True)  # [SEC] shell=True
+    return {"out": out.decode()[:120]}           # [REVIEW] possível vazamento de dados
+
+if __name__ == "__main__":
+    app.run("0.0.0.0", 8000, use_reloader=True)   # [SEC] expõe 0.0.0.0 + reload

@@ -1,0 +1,21 @@
+import sqlite3, os
+from fastapi import FastAPI, Request
+
+app = FastAPI()
+USERS = {}  # [REVIEW] estado global mutável sem controle de concorrência
+
+@app.post("/login")
+async def login(req: Request):
+    data = await req.json()
+    user = data.get("user")
+    pwd = data.get("pwd")
+    conn = sqlite3.connect("app.db")
+    cur = conn.cursor()
+    cur.execute(f"SELECT * FROM users WHERE user='{user}' AND pwd='{pwd}'")  # [SEC] SQL injection
+    row = cur.fetchone()
+    print("User logged:", row)  # [REVIEW] print em vez de logging
+    return {"ok": bool(row)}
+
+@app.get("/file")
+async def read_file(path: str):  # [SEC] path traversal
+    return {"content": open(path).read()}  # [REVIEW] sem context manager, pode vazar fd

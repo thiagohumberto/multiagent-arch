@@ -1,0 +1,15 @@
+2025-09-02 17:00:01,123 INFO  [Tomcat] Starting service [Tomcat]
+2025-09-02 17:00:01,456 INFO  [Tomcat] Starting Servlet engine: Apache Tomcat/9.0.68
+2025-09-02 17:00:02,002 INFO  [app] Connecting to database jdbc:mysql://localhost:3306/app
+2025-09-02 17:00:02,111 WARN  [app] Using default password for DB connection  # [LOG] Uso de senha padrão para DB
+2025-09-02 17:00:03,201 INFO  [app] Request received: GET /api/users
+2025-09-02 17:00:03,400 ERROR [app] NullPointerException at UserService.java:45  # [LOG] Exceção NullPointerException em produção
+2025-09-02 17:00:04,050 INFO  [app] Request received: POST /api/orders
+2025-09-02 17:00:04,451 WARN  [app] Response time for /api/orders = 2.3s  # [LOG] Endpoint /api/orders lento (2.3s)
+2025-09-02 17:00:05,101 INFO  [app] Cache miss for key=user:42
+2025-09-02 17:00:05,321 ERROR [app] Could not connect to Redis cache  # [LOG] Cache Redis indisponível
+2025-09-02 17:00:06,410 INFO  [app] Request received: GET /api/reports/legacy
+2025-09-02 17:00:06,411 WARN  [app] Deprecated endpoint /api/reports/legacy accessed  # [LOG] Endpoint legado ainda em uso
+2025-09-02 17:00:07,010 INFO  [app] Request received: GET /api/users
+2025-09-02 17:00:07,222 ERROR [app] SQLSyntaxErrorException: syntax error near "FROMM"  # [LOG] Erro de sintaxe SQL em query
+2025-09-02 17:00:07,500 INFO  [app] Completed request cycle

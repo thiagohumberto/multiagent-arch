@@ -1,0 +1,104 @@
+{
+  "case_id": "log2",
+  "models": {
+    "code": "ollama_chat/gemma3:1b",
+    "security": "ollama/gemma3:1b",
+    "log": "ollama_chat/gemma3:1b"
+  },
+  "review": null,
+  "security": null,
+  "log": {
+    "summary": {
+      "overall_assessment": "Observação de problemas de desempenho e disponibilidade do serviço, com erros de pagamento e uso de recursos de CPU. A falta de resposta de endpoint legado e a disponibilidade de um endpoint de relatório antigo indicam possíveis gargalos.",
+      "incident_severity": "HIGH",
+      "key_observations": [
+        "Erro de pagamento (Serviço de pagamento indisponível)",
+        "Uso elevado de CPU (97%)",
+        "Endpoint legado em uso (/reports/2021)",
+        "Falha na resposta de endpoint /metrics (1010ms)",
+        "Erro de timeout (1012ms) em /checkout",
+        "Erro de timeout (1012ms) em /reports/2021"
+      ],
+      "forward_to_security": [],
+      "time_window": {
+        "start": "2025-09-02 15:10:01",
+        "end": "2025-09-02 15:10:13"
+      },
+      "missing_context": {
+        "serviço": "app",
+        "sistema": "web",
+        "módulo": "payment",
+        "versão": "1.0"
+      }
+    },
+    "signals": {
+      "top_errors": [
+        "Payment service unavailable"
+      ],
+      "top_sources": [],
+      "latency_stats_ms": {
+        "p50": 1010,
+        "p95": 1012,
+        "p99": 1012,
+        "max": 1012
+      },
+      "peaks": [
+        "15:10:01"
+      ]
+    },
+    "findings": [
+      {
+        "id": "L001",
+        "title": "Erro de Pagamento",
+        "category": "ERROR",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02 15:10:05"
+        },
+        "description": "Serviço de pagamento indisponível.  A falha no serviço de pagamento impede o processamento de requisições.",
+        "why_it_matters": "Impedimento do fluxo de trabalho, potencialmente impactando a disponibilidade do serviço.",
+        "recommendation": "Investigar a causa da indisponibilidade do serviço de pagamento e implementar soluções de fallback.",
+        "example_evidence": "Registro de erro de pagamento no log de erro."
+      },
+      {
+        "id": "L002",
+        "title": "Uso Elevado de CPU",
+        "category": "PERFORMANCE",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02 15:10:10"
+        },
+        "description": "Uso de CPU extremamente alto (97%).",
+        "why_it_matters": "Pode indicar um problema de desempenho, possivelmente devido a um processo consumindo muitos recursos.",
+        "recommendation": "Investigar a causa do uso elevado de CPU e otimizar o código ou o processo.",
+        "example_evidence": "Registro de uso de CPU em 97%."
+      },
+      {
+        "id": "L003",
+        "title": "Endpoint /reports/2021",
+        "category": "CONFIG",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02 15:10:12"
+        },
+        "description": "Endpoint legado em uso (/reports/2021)",
+        "why_it_matters": "A utilização de um endpoint legado pode indicar problemas de manutenção ou incompatibilidade com as novas funcionalidades.",
+        "recommendation": "Considerar a migração ou desativação do endpoint legado.",
+        "example_evidence": "Registro de uso do endpoint /reports/2021."
+      },
+      {
+        "id": "L004",
+        "title": "Erro de Timeout",
+        "category": "PERFORMANCE",
+        "location": {
+          "source": "app",
+          "timestamp_range": "2025-09-02 15:10:13"
+        },
+        "description": "Erro de timeout (1012ms) em /checkout",
+        "why_it_matters": "Pode indicar problemas de conectividade ou latência.",
+        "recommendation": "Investigar a causa do erro de timeout e otimizar a conexão.",
+        "example_evidence": "Registro de erro de timeout."
+      }
+    ]
+  }
+}

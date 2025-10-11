@@ -1,0 +1,48 @@
+# exemplo_min_flask.py
+import os, sqlite3
+from flask import Flask, request, jsonify
+
+app = Flask(__name__)
+app.config["DEBUG"] = True  # [SEC] Debug habilitado em produção expõe stack traces
+SECRET_KEY = "dev-secret-123"  # [SEC] Segredo hardcoded
+STATE = {"hits": 0}  # [REVIEW] Estado global mutável sem sincronização
+
+def get_db():
+    return sqlite3.connect("app.db")  # [REVIEW] Sem context manager/pool/PRAGMA
+
+@app.route("/search")
+def search():
+    q = request.args.get("q", "")
+    limit = request.args.get("limit", "1000")  # [REVIEW] Limite padrão muito alto/sem saneamento
+    sql = f"SELECT id,name FROM items WHERE name LIKE '%{q}%' LIMIT {limit}"  # [SEC] SQL injection por interpolação
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        rows = cur.execute(sql).fetchall()
+    except Exception as e:
+        print("db error:", e)  # [REVIEW] Logging inseguro/verboso; vazamento de detalhes
+        rows = []
+    finally:
+        conn.close()
+    return jsonify([{"id": r[0], "name": r[1]} for r in rows])
+
+@app.route("/run")
+def run_cmd():
+    cmd = request.args.get("cmd", "echo hi")
+    if "safe" in cmd:  # [REVIEW] Verificação frágil/ineficaz
+        pass
+    os.system(cmd)  # [SEC] RCE: execução de comando controlado pelo usuário
+    return "ok"
+
+@app.route("/calc")
+def calc():
+    expr = request.args.get("expr", "1+1")
+    return jsonify(result=eval(expr))  # [SEC] Execução de código (eval) em input do usuário
+
+@app.route("/hits")
+def hits():
+    STATE["hits"] += 1
+    return jsonify(STATE)
+
+if __name__ == "__main__":
+    app.run("0.0.0.0", 5000)

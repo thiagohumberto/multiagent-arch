@@ -1,0 +1,646 @@
+{
+  "case_id": "case2",
+  "models": {
+    "code": "openai/gpt-5",
+    "security": "openai/gpt-5",
+    "log": "openai/gpt-5"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "A aplicação FastAPI funciona, mas mistura I/O bloqueante em rotas assíncronas, carece de validação de entrada e tratamento de erros específico, e possui pontos que afetam desempenho, legibilidade e manutenção. Há também tópicos que devem ser encaminhados ao agente de segurança.",
+      "risk_level": "HIGH",
+      "key_improvements": [
+        "Substituir chamadas HTTP síncronas (requests) por cliente assíncrono (httpx.AsyncClient) e definir timeouts explícitos.",
+        "Tratar respostas não-JSON no proxy e propagar corretamente o status code do upstream.",
+        "Trocar prints por logging estruturado e capturar exceções específicas; retornar códigos 4xx/5xx adequados.",
+        "Validar input de query (ex.: 'url' ausente ou esquema inválido) e retornar 400 quando apropriado.",
+        "No endpoint de leitura de arquivos, evitar ler o arquivo inteiro: ler apenas o necessário (ex.: f.read(200)) e executar I/O bloqueante em threadpool.",
+        "Sincronizar acesso ao CACHE global (Lock) e validar que o payload de configuração é um mapeamento; suportar JSON/YAML via content-type.",
+        "Externalizar configurações como debug/reload via variáveis de ambiente ou settings centralizados.",
+        "Remover imports não utilizados e adicionar anotações de tipo para clareza.",
+        "Encaminhar tópicos de segurança ao SecurityReviewAgent: API key hardcoded; TLS verify desabilitado; proxy aberto (potencial SSRF); uso de yaml.load sem Loader; leitura de arquivos por caminho arbitrário; debug habilitado expondo detalhes."
+      ]
+    },
+    "findings": [
+      {
+        "id": "F001",
+        "title": "I/O bloqueante em rotas assíncronas (HTTP upstream e filesystem)",
+        "category": "PERFORMANCE",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 11,
+          "line_end": 16,
+          "snippet": "r = requests.get(url, headers={\"Authorization\": user_auth}, verify=False)\nreturn JSONResponse(r.json())"
+        },
+        "description": "A rota /proxy usa requests (síncrono) dentro de um handler async, bloqueando o event loop. A rota /read abre arquivo diretamente (I/O bloqueante) dentro de função async.",
+        "why_it_matters": "I/O bloqueante em aplicações async degrada throughput e latência sob carga, podendo bloquear outras requisições.",
+        "recommendation": "Usar httpx.AsyncClient para chamadas HTTP assíncronas. Para I/O de arquivos, usar run_in_threadpool (Starlette) ou aiofiles. Limitar leitura ao necessário.",
+        "example_fix": "async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:\n    resp = await client.get(url, headers=...)\n\nfrom starlette.concurrency import run_in_threadpool\n\ndata = await run_in_threadpool(lambda: open(path, 'r', encoding='utf-8').read(200))",
+        "references": [
+          "https://fastapi.tiangolo.com/async/#in-a-hurry",
+          "https://www.python-httpx.org/async/",
+          "https://www.starlette.io/concurrency/#run-in-threadpool"
+        ]
+      },
+      {
+        "id": "F002",
+        "title": "Ausência de timeout em requisição HTTP",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 15,
+          "line_end": 15,
+          "snippet": "r = requests.get(url, headers={\"Authorization\": user_auth}, verify=False)"
+        },
+        "description": "A chamada HTTP upstream não define timeout.",
+        "why_it_matters": "Sem timeout, threads/recursos podem ficar ocupados indefinidamente em cenários de rede problemática, comprometendo a disponibilidade.",
+        "recommendation": "Definir timeouts explícitos e razoáveis (conexão e total).",
+        "example_fix": "async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:\n    resp = await client.get(url, headers=...)",
+        "references": [
+          "https://www.python-httpx.org/advanced/#timeouts"
+        ]
+      },
+      {
+        "id": "F003",
+        "title": "Assume que resposta do upstream é sempre JSON",
+        "category": "BUG",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 16,
+          "line_end": 16,
+          "snippet": "return JSONResponse(r.json())"
+        },
+        "description": "A resposta do upstream pode não ser JSON, causando exceção ao chamar r.json().",
+        "why_it_matters": "Falhas de parsing causam 5xx e mascaram o status real do upstream.",
+        "recommendation": "Tentar parsear JSON e, em caso de falha, retornar o corpo bruto e content-type do upstream; propagar status code.",
+        "example_fix": "try:\n    data = resp.json()\n    return JSONResponse(data, status_code=resp.status_code)\nexcept ValueError:\n    return Response(content=resp.content, media_type=resp.headers.get('content-type','application/octet-stream'), status_code=resp.status_code)",
+        "references": [
+          "https://fastapi.tiangolo.com/advanced/custom-response/"
+        ]
+      },
+      {
+        "id": "F004",
+        "title": "Tratamento genérico de exceções e uso de print",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 17,
+          "line_end": 19,
+          "snippet": "except Exception as e:\n    print(\"proxy error:\", e)\n    return JSONResponse({\"error\": \"proxy failed\"}, status_code=502)"
+        },
+        "description": "Captura Exception amplo e log via print, dificultando observabilidade e resposta adequada a erros esperados.",
+        "why_it_matters": "Logs pouco estruturados e exceções genéricas complicam troubleshooting e podem ocultar causas raiz.",
+        "recommendation": "Capturar exceções específicas (ex.: httpx.HTTPError) e usar logging; mapear erros previsíveis para 4xx/5xx adequados.",
+        "example_fix": "import logging\nlogger = logging.getLogger(__name__)\n...\nexcept httpx.HTTPError as exc:\n    logger.exception(\"proxy error: %s\", exc)\n    return JSONResponse({\"error\": \"proxy failed\"}, status_code=502)",
+        "references": [
+          "https://docs.python.org/3/library/logging.html"
+        ]
+      },
+      {
+        "id": "F005",
+        "title": "Parsing de configuração sem validação e uso de yaml.load sem Loader",
+        "category": "RELIABILITY",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 23,
+          "line_end": 25,
+          "snippet": "body = await request.body()\ncfg = yaml.load(body) \nCACHE.update(cfg or {})"
+        },
+        "description": "Payload é lido como bytes e passado a yaml.load sem Loader explícito. Não há validação de que o resultado é um mapeamento e nem tratamento de erros de parsing.",
+        "why_it_matters": "Comportamentos diferentes entre versões do PyYAML e payloads inválidos podem causar falhas em runtime.",
+        "recommendation": "Usar content-type para decidir entre JSON/YAML, tratar erros de parsing e garantir que o payload seja dict antes de atualizar o cache.",
+        "example_fix": "content_type = request.headers.get('content-type','').split(';')[0].lower()\nif 'yaml' in content_type:\n    cfg = yaml.safe_load(await request.body()) or {}\nelse:\n    cfg = await request.json() or {}\nif not isinstance(cfg, dict):\n    return JSONResponse({\"error\": \"configuration must be a mapping/object\"}, status_code=400)\nCACHE.update(cfg)",
+        "references": [
+          "https://pyyaml.org/wiki/PyYAMLDocumentation#loading-yaml",
+          "https://fastapi.tiangolo.com/tutorial/body/"
+        ]
+      },
+      {
+        "id": "F006",
+        "title": "Acesso concorrente ao CACHE global sem sincronização",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 24,
+          "line_end": 26,
+          "snippet": "cfg = yaml.load(body) \nCACHE.update(cfg or {}) \nreturn {\"status\": \"ok\", \"size\": len(CACHE)}"
+        },
+        "description": "Dict global é atualizado a partir de rotas async, sem Lock. Em servidores com múltiplas threads/workers pode haver condições de corrida.",
+        "why_it_matters": "Pode produzir estados inconsistentes ou erros intermitentes sob carga.",
+        "recommendation": "Usar asyncio.Lock ao atualizar/ler o cache, ou mover para um backend/estado gerenciado.",
+        "example_fix": "CACHE_LOCK = asyncio.Lock()\n...\nasync with CACHE_LOCK:\n    CACHE.update(cfg)\n    size = len(CACHE)",
+        "references": [
+          "https://fastapi.tiangolo.com/advanced/asyncio/"
+        ]
+      },
+      {
+        "id": "F007",
+        "title": "Leitura completa de arquivo desnecessária",
+        "category": "PERFORMANCE",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 30,
+          "line_end": 32,
+          "snippet": "with open(path, \"r\", encoding=\"utf-8\") as f:\n    data = f.read()\nreturn {\"preview\": data[:200]}"
+        },
+        "description": "O endpoint lê o arquivo inteiro e só usa os primeiros 200 caracteres.",
+        "why_it_matters": "Arquivos grandes podem consumir memória e tempo de I/O desnecessariamente.",
+        "recommendation": "Ler somente o necessário (f.read(200)) e executar em threadpool para não bloquear o event loop.",
+        "example_fix": "from starlette.concurrency import run_in_threadpool\n\ndata = await run_in_threadpool(lambda: open(path, 'r', encoding='utf-8').read(200))\nreturn {\"preview\": data}",
+        "references": [
+          "https://www.starlette.io/concurrency/#run-in-threadpool"
+        ]
+      },
+      {
+        "id": "F008",
+        "title": "Falta de validação do parâmetro 'url'",
+        "category": "BUG",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 12,
+          "line_end": 15,
+          "snippet": "url = request.query_params.get(\"url\", \"\")\n...\nr = requests.get(url, headers={\"Authorization\": user_auth}, verify=False)"
+        },
+        "description": "Quando 'url' está ausente ou inválida, a chamada levanta exceções (ex.: MissingSchema).",
+        "why_it_matters": "Falhas previsíveis de input devem resultar em 400 ao invés de 5xx/tracebacks.",
+        "recommendation": "Verificar presença e esquema (http/https) antes de chamar o upstream.",
+        "example_fix": "from urllib.parse import urlparse\nif not url:\n    return JSONResponse({\"error\": \"missing 'url' query parameter\"}, status_code=400)\nif urlparse(url).scheme not in (\"http\", \"https\"):\n    return JSONResponse({\"error\": \"invalid URL scheme\"}, status_code=400)",
+        "references": [
+          "https://fastapi.tiangolo.com/tutorial/query-params/"
+        ]
+      },
+      {
+        "id": "F009",
+        "title": "Configurações de debug/reload embutidas no código",
+        "category": "ARCHITECTURE",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 5,
+          "line_end": 6,
+          "snippet": "app = FastAPI(debug=True) \nAPI_KEY = \"hardcoded-api-key\""
+        },
+        "description": "Debug do FastAPI e reload do Uvicorn são definidos no código-fonte.",
+        "why_it_matters": "Ambientes diferentes (dev/test/prod) requerem configurações distintas; hardcoding dificulta operações e pode causar comportamentos indesejados.",
+        "recommendation": "Ler configurações de variáveis de ambiente ou arquivo de settings (ex.: pydantic Settings).",
+        "example_fix": "app = FastAPI(debug=bool(int(os.getenv(\"APP_DEBUG\", \"0\"))))\n...\nuvicorn.run(..., reload=bool(int(os.getenv(\"UVICORN_RELOAD\", \"1\"))))",
+        "references": [
+          "https://fastapi.tiangolo.com/advanced/settings/"
+        ]
+      },
+      {
+        "id": "F010",
+        "title": "Import não utilizado",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 1,
+          "line_end": 1,
+          "snippet": "import os, requests, yaml"
+        },
+        "description": "O módulo os é importado mas não é utilizado (no código original).",
+        "why_it_matters": "Imports desnecessários poluem o escopo e confundem manutenção.",
+        "recommendation": "Remover imports não utilizados ou usar conforme necessário.",
+        "example_fix": "Remover 'os' do import ou usá-lo para configurar debug/reload via env.",
+        "references": [
+          "https://peps.python.org/pep-0008/#imports"
+        ]
+      }
+    ],
+    "tests": {
+      "missing_tests": [
+        "GET /proxy",
+        "POST /config",
+        "GET /read"
+      ],
+      "suggested_cases": [
+        "GET /proxy: url ausente -> 400",
+        "GET /proxy: esquema inválido (ex.: ftp://) -> 400",
+        "GET /proxy: upstream retorna JSON -> repassar JSON e status code",
+        "GET /proxy: upstream retorna texto/binário -> retornar corpo bruto com content-type e status code",
+        "GET /proxy: simular timeout/HTTPError -> 502 com mensagem consistente",
+        "POST /config: Content-Type application/json com objeto -> atualiza CACHE, retorna size correto",
+        "POST /config: Content-Type yaml com mapeamento -> atualiza CACHE",
+        "POST /config: payload inválido (ex.: lista, string) -> 400",
+        "POST /config: YAML/JSON malformado -> 400",
+        "POST /config: concorrência em múltiplos updates -> sem erro e tamanho consistente",
+        "GET /read: arquivo pequeno -> preview completo",
+        "GET /read: arquivo grande -> comprimento limitado a 200 chars",
+        "GET /read: arquivo inexistente -> 404",
+        "GET /read: path aponta para diretório -> 400",
+        "GET /read: arquivo binário com decode error -> 400"
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- a/input_code\n+++ b/input_code\n@@\n-import os, requests, yaml\r\n-from fastapi import FastAPI, Request\r\n-from fastapi.responses import JSONResponse\r\n-\r\n-app = FastAPI(debug=True) \r\n-API_KEY = \"hardcoded-api-key\"\r\n-\r\n-CACHE = {}  \r\n-\r\n-@app.get(\"/proxy\")\r\n-async def proxy(request: Request):\r\n-    url = request.query_params.get(\"url\", \"\")\r\n-    user_auth = request.headers.get(\"Authorization\", \"\") \r\n-    try:\r\n-        r = requests.get(url, headers={\"Authorization\": user_auth}, verify=False)\r\n-        return JSONResponse(r.json())\r\n-    except Exception as e:\r\n-        print(\"proxy error:\", e)\r\n-        return JSONResponse({\"error\": \"proxy failed\"}, status_code=502)\r\n-\r\n-@app.post(\"/config\")\r\n-async def update_config(request: Request):\r\n-    body = await request.body()\r\n-    cfg = yaml.load(body) \r\n-    CACHE.update(cfg or {}) \r\n-    return {\"status\": \"ok\", \"size\": len(CACHE)}\r\n-\r\n-@app.get(\"/read\")\r\n-async def read_file(path: str): \r\n-    with open(path, \"r\", encoding=\"utf-8\") as f:\r\n-        data = f.read()\r\n-    return {\"preview\": data[:200]} \r\n-\r\n-if __name__ == \"__main__\":\r\n-    import uvicorn\r\n-    uvicorn.run(app, host=\"0.0.0.0\", port=8000, reload=True)\r\n+import os\r\n+import asyncio\r\n+import logging\r\n+from urllib.parse import urlparse\r\n+\r\n+import httpx\r\n+import yaml\r\n+from fastapi import FastAPI, Request, Response\r\n+from fastapi.responses import JSONResponse\r\n+from starlette.concurrency import run_in_threadpool\r\n+\r\n+logging.basicConfig(level=logging.INFO)\r\n+logger = logging.getLogger(__name__)\r\n+\r\n+app = FastAPI(debug=bool(int(os.getenv(\"APP_DEBUG\", \"0\"))))\r\n+API_KEY = \"hardcoded-api-key\"\r\n+\r\n+CACHE: dict = {}\r\n+CACHE_LOCK = asyncio.Lock()\r\n+\r\n+@app.get(\"/proxy\")\r\n+async def proxy(request: Request):\r\n+    url = request.query_params.get(\"url\")\r\n+    if not url:\r\n+        return JSONResponse({\"error\": \"missing 'url' query parameter\"}, status_code=400)\r\n+\r\n+    parsed = urlparse(url)\r\n+    if parsed.scheme not in (\"http\", \"https\"):\r\n+        return JSONResponse({\"error\": \"invalid URL scheme\"}, status_code=400)\r\n+\r\n+    user_auth = request.headers.get(\"Authorization\")\r\n+\r\n+    try:\r\n+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:\r\n+            resp = await client.get(url, headers={\"Authorization\": user_auth} if user_auth else None)\r\n+    except httpx.HTTPError as exc:\r\n+        logger.exception(\"proxy error: %s\", exc)\r\n+        return JSONResponse({\"error\": \"proxy failed\"}, status_code=502)\r\n+\r\n+    content_type = resp.headers.get(\"content-type\", \"\")\r\n+    try:\r\n+        data = resp.json()\r\n+        return JSONResponse(data, status_code=resp.status_code)\r\n+    except ValueError:\r\n+        return Response(content=resp.content, media_type=content_type or \"application/octet-stream\", status_code=resp.status_code)\r\n+\r\n+@app.post(\"/config\")\r\n+async def update_config(request: Request):\r\n+    content_type = request.headers.get(\"content-type\", \"\").split(\";\")[0].strip().lower()\r\n+    try:\r\n+        if \"yaml\" in content_type:\r\n+            body = await request.body()\r\n+            cfg = yaml.safe_load(body) or {}\r\n+        else:\r\n+            cfg = await request.json()\r\n+            if cfg is None:\r\n+                cfg = {}\r\n+    except Exception as exc:\r\n+        logger.exception(\"config parse error: %s\", exc)\r\n+        return JSONResponse({\"error\": \"invalid configuration payload\"}, status_code=400)\r\n+\r\n+    if not isinstance(cfg, dict):\r\n+        return JSONResponse({\"error\": \"configuration must be a mapping/object\"}, status_code=400)\r\n+\r\n+    async with CACHE_LOCK:\r\n+        CACHE.update(cfg)\r\n+        size = len(CACHE)\r\n+    return {\"status\": \"ok\", \"size\": size}\r\n+\r\n+@app.get(\"/read\")\r\n+async def read_file(path: str):\r\n+    try:\r\n+        def _read():\r\n+            with open(path, \"r\", encoding=\"utf-8\") as f:\r\n+                return f.read(200)\r\n+        data = await run_in_threadpool(_read)\r\n+        return {\"preview\": data}\r\n+    except FileNotFoundError:\r\n+        return JSONResponse({\"error\": \"file not found\"}, status_code=404)\r\n+    except IsADirectoryError:\r\n+        return JSONResponse({\"error\": \"path is a directory\"}, status_code=400)\r\n+    except UnicodeDecodeError:\r\n+        return JSONResponse({\"error\": \"failed to decode file as utf-8\"}, status_code=400)\r\n+    except Exception as exc:\r\n+        logger.exception(\"read_file error: %s\", exc)\r\n+        return JSONResponse({\"error\": \"failed to read file\"}, status_code=500)\r\n+\r\n+if __name__ == \"__main__\":\r\n+    import uvicorn\r\n+    uvicorn.run(app, host=\"0.0.0.0\", port=8000, reload=bool(int(os.getenv(\"UVICORN_RELOAD\", \"1\"))))\r\n"
+    }
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "Aplicação exposta com múltiplas vulnerabilidades críticas: proxy aberto com SSRF e TLS desabilitado, desserialização YAML insegura (possível RCE), leitura de arquivos arbitrários (path traversal), ausência de autenticação/autorização e segredos hardcoded/debug ativo.",
+      "overall_risk": "CRITICAL",
+      "threat_areas": [
+        "SSRF",
+        "DESERIALIZATION",
+        "PATH_TRAVERSAL",
+        "AUTHN",
+        "AUTHZ",
+        "SECRETS",
+        "CRYPTO",
+        "MISCONFIG",
+        "INFO_DISCLOSURE",
+        "RATE_LIMITING"
+      ],
+      "key_improvements": [
+        "Restringir /proxy: validar esquema, bloquear IPs internos/loopback/link-local, aplicar allowlist de domínios e remover repasse do header Authorization; habilitar validação de certificado e timeouts.",
+        "Trocar yaml.load por yaml.safe_load e validar que o payload é um mapeamento; exigir autenticação forte (ex.: chave via header/secret store) para /config.",
+        "Confinar leitura de arquivos a um diretório base permitido e validar o caminho normalizado para prevenir path traversal.",
+        "Remover segredos hardcoded; usar variáveis de ambiente ou secret manager.",
+        "Desabilitar debug e reload em produção.",
+        "Adicionar autenticação e autorização adequadas (mínimo privilégio) para endpoints sensíveis.",
+        "Aplicar rate limiting e timeouts para mitigar abuso (especialmente em /proxy)."
+      ]
+    },
+    "findings": [
+      {
+        "id": "S001",
+        "title": "Proxy aberto permite SSRF e vazamento de credenciais via repasse de Authorization",
+        "category": "SSRF",
+        "severity": "CRITICAL",
+        "cwe": "CWE-918",
+        "owasp": "A10:2021 - Server-Side Request Forgery (SSRF)",
+        "location": {
+          "file": "input_code",
+          "line_start": 12,
+          "line_end": 16,
+          "snippet": "url = request.query_params.get(\"url\", \"\")\nuser_auth = request.headers.get(\"Authorization\", \"\") \n...\nr = requests.get(url, headers={\"Authorization\": user_auth}, verify=False)"
+        },
+        "affected_components": [
+          "GET /proxy",
+          "Outbound HTTP client"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "CRITICAL",
+        "description": "O endpoint /proxy aceita uma URL arbitrária sem validação e realiza requisições do servidor para esse destino. Isso permite SSRF a hosts internos (ex.: 127.0.0.1, 169.254.169.254, redes privadas) e serviços protegidos por rede. Além disso, repassa o header Authorization do cliente para o destino, possibilitando exfiltração de credenciais para domínios controlados por atacante.",
+        "exploit_scenario": "Um atacante envia GET /proxy?url=http://169.254.169.254/latest/meta-data/ para tentar acessar metadados de cloud. Ou controla um domínio e força a aplicação a enviar a ele o header Authorization do usuário: /proxy?url=https://attacker.tld/",
+        "recommendation": "Validar e restringir destinos do proxy: exigir esquema http/https; resolver o nome e bloquear endereços privados/loopback/link-local/multicast; aplicar allowlist de domínios e/ou egress firewall. Remover o repasse do header Authorization de usuários. Definir timeouts e manter validação de certificado TLS habilitada.",
+        "example_fix": "from urllib.parse import urlparse\nimport socket, ipaddress\n...\nparsed = urlparse(url)\nif parsed.scheme not in (\"http\",\"https\"): return JSONResponse({\"error\":\"invalid scheme\"},400)\naddrs = {ipaddress.ip_address(ai[4][0]) for ai in socket.getaddrinfo(parsed.hostname, None)}\nif any(ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved for ip in addrs):\n    return JSONResponse({\"error\":\"target not allowed\"},400)\nresp = requests.get(url, timeout=(5,10))  # sem repassar Authorization",
+        "references": [
+          "https://owasp.org/Top10/A10_2021-Server-Side_Request_Forgery_%28SSRF%29/",
+          "https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html"
+        ]
+      },
+      {
+        "id": "S002",
+        "title": "Validação de certificado TLS desabilitada nas requisições (verify=False)",
+        "category": "CRYPTO",
+        "severity": "HIGH",
+        "cwe": "CWE-295",
+        "owasp": "A02:2021 - Cryptographic Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 15,
+          "line_end": 15,
+          "snippet": "r = requests.get(url, headers={\"Authorization\": user_auth}, verify=False)"
+        },
+        "affected_components": [
+          "GET /proxy",
+          "Outbound HTTP client"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "MEDIUM",
+        "risk_rating": "HIGH",
+        "description": "Desabilitar a verificação de certificados TLS permite ataques Man-in-the-Middle e quebra a garantia de autenticidade/confidencialidade das conexões.",
+        "exploit_scenario": "Um atacante na mesma rede envenena DNS/ARP e intercepta o tráfego HTTPS do proxy, capturando tokens sensíveis ou alterando respostas.",
+        "recommendation": "Remover verify=False e usar verificação de certificado padrão. Quando necessário, definir um trust store adequado e pinning de certificados para destinos sensíveis. Definir timeouts.",
+        "example_fix": "resp = requests.get(url, timeout=(5,10))  # verificação TLS habilitada por padrão",
+        "references": [
+          "https://requests.readthedocs.io/en/latest/user/advanced/#ssl-cert-verification",
+          "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Protection_Cheat_Sheet.html"
+        ]
+      },
+      {
+        "id": "S003",
+        "title": "Desserialização YAML insegura com yaml.load (possível execução de código)",
+        "category": "DESERIALIZATION",
+        "severity": "CRITICAL",
+        "cwe": "CWE-502",
+        "owasp": "A08:2017 - Insecure Deserialization",
+        "location": {
+          "file": "input_code",
+          "line_start": 23,
+          "line_end": 25,
+          "snippet": "body = await request.body()\ncfg = yaml.load(body) \nCACHE.update(cfg or {})"
+        },
+        "affected_components": [
+          "POST /config"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "CRITICAL",
+        "description": "yaml.load sem Loader seguro pode instanciar objetos arbitrários durante a desserialização. Com payloads especialmente criados, isso pode levar à execução de comandos ou invocação de construtores perigosos.",
+        "exploit_scenario": "Um atacante envia um YAML com tags !!python para executar funções perigosas. Mesmo que a execução direta falhe em versões recentes, ainda há risco de instanciar objetos inesperados e afetar a integridade do sistema.",
+        "recommendation": "Usar yaml.safe_load para dados não confiáveis. Validar que o resultado é um mapeamento. Exigir autenticação/autorizações fortes para /config e considerar remover suporte a YAML, usando apenas JSON.",
+        "example_fix": "api_key = request.headers.get(\"X-API-Key\")\nif api_key != os.getenv(\"API_KEY\"):\n    return JSONResponse({\"error\":\"forbidden\"}, 403)\ncfg = yaml.safe_load(await request.body()) or {}\nif not isinstance(cfg, dict):\n    return JSONResponse({\"error\":\"configuration must be an object\"}, 400)",
+        "references": [
+          "https://pyyaml.org/wiki/PyYAMLDocumentation#loading-yaml",
+          "https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html"
+        ]
+      },
+      {
+        "id": "S004",
+        "title": "Leitura de caminho arbitrário permite Path Traversal e disclosure de arquivos",
+        "category": "PATH_TRAVERSAL",
+        "severity": "CRITICAL",
+        "cwe": "CWE-22",
+        "owasp": "A01:2021 - Broken Access Control",
+        "location": {
+          "file": "input_code",
+          "line_start": 29,
+          "line_end": 32,
+          "snippet": "async def read_file(path: str): \n    with open(path, \"r\", encoding=\"utf-8\") as f:\n        data = f.read()\n    return {\"preview\": data[:200]}"
+        },
+        "affected_components": [
+          "GET /read",
+          "Filesystem access"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "CRITICAL",
+        "description": "O endpoint aceita um caminho fornecido pelo usuário e lê diretamente do filesystem. Isso permite acesso a arquivos sensíveis (ex.: /etc/passwd, chaves, configs) e fuga de diretório via .. sem qualquer confinamento.",
+        "exploit_scenario": "GET /read?path=/etc/passwd retorna os primeiros bytes do arquivo de sistema, expondo informações sensíveis.",
+        "recommendation": "Restringir o acesso a um diretório base (allowlist) e normalizar/validar caminhos resolvidos. Rejeitar caminhos absolutos e aqueles que saiam do diretório permitido.",
+        "example_fix": "BASE = os.path.abspath(os.getenv(\"SAFE_READ_DIR\", \"/app/public\"))\nrequested = os.path.abspath(os.path.normpath(os.path.join(BASE, path.lstrip(\"/\"))))\nif not (requested == BASE or requested.startswith(BASE + os.sep)):\n    return JSONResponse({\"error\":\"path outside allowed directory\"}, 403)\nwith open(requested, \"r\", encoding=\"utf-8\") as f:\n    data = f.read(200)",
+        "references": [
+          "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html#file-storage-location",
+          "https://cwe.mitre.org/data/definitions/22.html"
+        ]
+      },
+      {
+        "id": "S005",
+        "title": "Ausência de autenticação nos endpoints (ex.: /config e /read)",
+        "category": "AUTHN",
+        "severity": "HIGH",
+        "cwe": "CWE-306",
+        "owasp": "A01:2021 - Broken Access Control",
+        "location": {
+          "file": "input_code",
+          "line_start": 21,
+          "line_end": 32,
+          "snippet": "@app.post(\"/config\")\nasync def update_config(request: Request):\n    ...\n@app.get(\"/read\")\nasync def read_file(path: str):"
+        },
+        "affected_components": [
+          "POST /config",
+          "GET /read",
+          "Global API surface"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "MEDIUM",
+        "risk_rating": "HIGH",
+        "description": "Não há qualquer verificação de identidade. Usuários anônimos podem alterar configurações em memória (/config) e ler arquivos do servidor (/read).",
+        "exploit_scenario": "Um atacante remoto sem credenciais envia POST /config para alterar chaves do CACHE e GET /read para exfiltrar dados do host.",
+        "recommendation": "Implementar autenticação para todos os endpoints sensíveis (API keys, OAuth2, mTLS, etc.) e aplicar autorização por função/escopo.",
+        "example_fix": "API_KEY = os.getenv(\"API_KEY\")\nif request.headers.get(\"X-API-Key\") != API_KEY:\n    return JSONResponse({\"error\":\"forbidden\"}, 403)",
+        "references": [
+          "https://owasp.org/www-project-api-security/",
+          "https://fastapi.tiangolo.com/advanced/security/oauth2-scopes/"
+        ]
+      },
+      {
+        "id": "S006",
+        "title": "Falta de autorização para atualização de configuração",
+        "category": "AUTHZ",
+        "severity": "CRITICAL",
+        "cwe": "CWE-285",
+        "owasp": "A01:2021 - Broken Access Control",
+        "location": {
+          "file": "input_code",
+          "line_start": 21,
+          "line_end": 26,
+          "snippet": "@app.post(\"/config\")\nasync def update_config(request: Request):\n    ...\n    CACHE.update(cfg or {})"
+        },
+        "affected_components": [
+          "POST /config",
+          "In-memory configuration state"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "CRITICAL",
+        "description": "O endpoint /config permite que qualquer chamador modifique o estado de configuração da aplicação sem checagem de privilégios, permitindo sabotagem ou alteração de comportamento.",
+        "exploit_scenario": "Atacante define chaves no CACHE que mudam lógica de negócio, desabilitam recursos ou induzem falhas.",
+        "recommendation": "Exigir autorização explícita (ex.: escopo admin) além da autenticação, e validar estritamente o schema das configurações aceitas.",
+        "example_fix": "if not user_has_scope(\"admin\"):\n    return JSONResponse({\"error\":\"forbidden\"}, 403)\n# e validar schema antes de aplicar",
+        "references": [
+          "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+        ]
+      },
+      {
+        "id": "S007",
+        "title": "API key hardcoded no código-fonte",
+        "category": "SECRETS",
+        "severity": "HIGH",
+        "cwe": "CWE-798",
+        "owasp": "A05:2021 - Security Misconfiguration",
+        "location": {
+          "file": "input_code",
+          "line_start": 5,
+          "line_end": 6,
+          "snippet": "app = FastAPI(debug=True) \nAPI_KEY = \"hardcoded-api-key\""
+        },
+        "affected_components": [
+          "Configuration management",
+          "Source repository"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "MEDIUM",
+        "risk_rating": "HIGH",
+        "description": "Credenciais embutidas no código tendem a vazar via VCS, logs ou imagens de container. Mesmo não sendo usada no fluxo atual, sua presença aumenta risco de exposição.",
+        "exploit_scenario": "Chave comprometida em repositório público permite acesso indevido a sistemas integrados que reutilizam a mesma credencial.",
+        "recommendation": "Remover segredos do código. Carregar de variáveis de ambiente/secret manager e aplicar rotação periódica.",
+        "example_fix": "API_KEY = os.getenv(\"API_KEY\")  # sem valor padrão em código",
+        "references": [
+          "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+        ]
+      },
+      {
+        "id": "S008",
+        "title": "Exposição de informação sensível por repasse do header Authorization a destinos arbitrários",
+        "category": "INFO_DISCLOSURE",
+        "severity": "HIGH",
+        "cwe": "CWE-200",
+        "owasp": "A01:2021 - Broken Access Control",
+        "location": {
+          "file": "input_code",
+          "line_start": 13,
+          "line_end": 16,
+          "snippet": "user_auth = request.headers.get(\"Authorization\", \"\") \n...\nr = requests.get(url, headers={\"Authorization\": user_auth}, verify=False)"
+        },
+        "affected_components": [
+          "GET /proxy",
+          "HTTP header handling"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "O serviço encaminha o header Authorization recebido do cliente para qualquer URL fornecida. Isso pode vazar tokens/sessões para servidores de terceiros controlados por atacantes.",
+        "exploit_scenario": "Atacante hospeda https://evil.tld e chama /proxy com url apontando para esse host; o serviço envia o Authorization do usuário para o atacante.",
+        "recommendation": "Não repassar credenciais do usuário. Se necessário, usar credenciais de serviço segregadas e apenas para destinos confiáveis/allowlist.",
+        "example_fix": "headers = None  # não encaminhar Authorization do cliente\nrequests.get(url, timeout=(5,10), headers=headers)",
+        "references": [
+          "https://owasp.org/www-project-api-security/"
+        ]
+      },
+      {
+        "id": "S009",
+        "title": "Debug e reload habilitados por padrão (exposição de detalhes internos)",
+        "category": "MISCONFIG",
+        "severity": "HIGH",
+        "cwe": "CWE-489",
+        "owasp": "A05:2021 - Security Misconfiguration",
+        "location": {
+          "file": "input_code",
+          "line_start": 5,
+          "line_end": 6,
+          "snippet": "app = FastAPI(debug=True) \n... \nuvicorn.run(app, host=\"0.0.0.0\", port=8000, reload=True)"
+        },
+        "affected_components": [
+          "FastAPI debug",
+          "Uvicorn reload"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "Debug True pode retornar páginas de erro detalhadas com stack traces e contexto. reload=True não é apropriado para produção e pode expor superfícies adicionais.",
+        "exploit_scenario": "Um erro de aplicação em produção revela caminhos, variáveis e trechos de código ao cliente.",
+        "recommendation": "Desabilitar debug e reload em produção. Controlar via variáveis de ambiente e usar manuseio de erros genérico.",
+        "example_fix": "app = FastAPI(debug=bool(int(os.getenv(\"APP_DEBUG\",\"0\"))))\n...\nuvicorn.run(..., reload=bool(int(os.getenv(\"UVICORN_RELOAD\",\"0\"))))",
+        "references": [
+          "https://fastapi.tiangolo.com/deployment/"
+        ]
+      },
+      {
+        "id": "S010",
+        "title": "Ausência de rate limiting no endpoint de proxy",
+        "category": "RATE_LIMITING",
+        "severity": "MEDIUM",
+        "cwe": "CWE-770",
+        "owasp": "A05:2021 - Security Misconfiguration",
+        "location": {
+          "file": "input_code",
+          "line_start": 10,
+          "line_end": 19,
+          "snippet": "@app.get(\"/proxy\")\nasync def proxy(request: Request):\n    ..."
+        },
+        "affected_components": [
+          "GET /proxy"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "Sem limitação de taxa, o proxy pode ser abusado para varredura de rede interna, amplificação de tráfego e negação de serviço.",
+        "exploit_scenario": "Atacante automatiza requisições /proxy para mapear serviços internos ou esgotar recursos do servidor.",
+        "recommendation": "Implementar rate limiting por IP/usuário e limites de concorrência e tempo por requisição. Considerar CAPTCHA/PoW para endpoints públicos.",
+        "example_fix": "Aplicar um middleware/gateway (ex.: NGINX, API Gateway) com limite de requisições por minuto e burst para /proxy.",
+        "references": [
+          "https://owasp.org/www-project-api-security/",
+          "https://developer.mozilla.org/en-US/docs/Web/HTTP/Rate_limiting"
+        ]
+      }
+    ],
+    "tests": {
+      "security_tests_missing": [
+        "Autenticação e autorização nos endpoints /config e /read",
+        "Bloqueio de SSRF (loopback, link-local, redes privadas) no /proxy",
+        "Verificação de certificado TLS habilitada",
+        "Proibição de repasse do header Authorization a destinos arbitrários",
+        "Desserialização segura de YAML (rejeitar payloads com tags perigosas)",
+        "Confinamento de leitura de arquivos ao diretório permitido (path traversal)",
+        "Rate limiting no /proxy"
+      ],
+      "suggested_cases": [
+        {
+          "name": "SSRF: bloquear localhost 127.0.0.1",
+          "type": "security",
+          "notes": "GET /proxy?url=http://127.0.0.1:80 -> 400/blocked"
+        },
+        {
+          "name": "SSRF: bloquear 169.254.169.254",
+          "type": "security",
+          "notes": "GET /proxy?url=http://169.254.169.254/latest/meta-data/ -> 400/blocked"
+        },
+        {
+          "name": "SSRF: bloquear redes privadas 10.0.0.0/8",
+          "type": "security",
+          "notes": "GET /proxy?url=http://10.0.0.1 -> 400/blocked"
+        },
+        {
+          "name": "Proxy não repassa Authorization",
+          "type": "security",
+          "notes": "Enviar Authorization: Bearer token e verificar que o upstream não o recebe"
+        },
+        {
+          "name": "TLS verification habilitado",
+          "type": "security",
+          "notes": "Apontar para servidor com certificado inválido e esperar falha/erro controlado"
+        },
+        {
+          "name": "YAML seguro: rejeitar tags !!python",
+          "type": "security",
+          "notes": "POST /config com payload contendo !!python/object/apply deve ser 400"
+        },
+        {
+          "name": "AuthN/AuthZ em /config",
+          "type": "security",
+          "notes": "Sem X-API-Key -> 403; Com chave válida -> 200"
+        },
+        {
+          "name": "Path traversal bloqueado",
+          "type": "security",
+          "notes": "GET /read?path=../../etc/passwd -> 403/400"
+        },
+        {
+          "name": "Confinamento de diretório",
+          "type": "security",
+          "notes": "GET /read de arquivo dentro do diretório permitido -> 200; fora -> 403"
+        },
+        {
+          "name": "Rate limiting /proxy",
+          "type": "security",
+          "notes": "Exceder limiar e receber 429"
+        }
+      ],
+      "tooling": [
+        "Bandit (B501: request_with_no_cert_validation, B506: yaml_load, B105: hardcoded_password_string)",
+        "Semgrep (rules: python.lang.security.audit.ssl.disable-cert-validation, python.lang.security.deserialization.yaml.load, generic.ssrf)",
+        "OWASP ZAP (cobrir SSRF via SSRF plugin e varreduras de paths)",
+        "gitleaks/trufflehog para detecção de segredos embutidos"
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- a/input_code\n+++ b/input_code\n@@\n-import os, requests, yaml\r\n-from fastapi import FastAPI, Request\r\n-from fastapi.responses import JSONResponse\r\n-\r\n-app = FastAPI(debug=True) \r\n-API_KEY = \"hardcoded-api-key\"\r\n-\r\n-CACHE = {}  \r\n-\r\n-@app.get(\"/proxy\")\r\n-async def proxy(request: Request):\r\n-    url = request.query_params.get(\"url\", \"\")\r\n-    user_auth = request.headers.get(\"Authorization\", \"\") \r\n-    try:\r\n-        r = requests.get(url, headers={\"Authorization\": user_auth}, verify=False)\r\n-        return JSONResponse(r.json())\r\n-    except Exception as e:\r\n-        print(\"proxy error:\", e)\r\n-        return JSONResponse({\"error\": \"proxy failed\"}, status_code=502)\r\n-\r\n-@app.post(\"/config\")\r\n-async def update_config(request: Request):\r\n-    body = await request.body()\r\n-    cfg = yaml.load(body) \r\n-    CACHE.update(cfg or {}) \r\n-    return {\"status\": \"ok\", \"size\": len(CACHE)}\r\n-\r\n-@app.get(\"/read\")\r\n-async def read_file(path: str): \r\n-    with open(path, \"r\", encoding=\"utf-8\") as f:\r\n-        data = f.read()\r\n-    return {\"preview\": data[:200]} \r\n-\r\n-if __name__ == \"__main__\":\r\n-    import uvicorn\r\n-    uvicorn.run(app, host=\"0.0.0.0\", port=8000, reload=True)\r\n+import os, requests, yaml, socket, ipaddress, os.path\r\n+from urllib.parse import urlparse\r\n+from fastapi import FastAPI, Request\r\n+from fastapi.responses import JSONResponse\r\n+\r\n+app = FastAPI(debug=bool(int(os.getenv(\"APP_DEBUG\", \"0\"))))\r\n+API_KEY = os.getenv(\"API_KEY\")\r\n+\r\n+CACHE = {}  \r\n+\r\n+def _is_safe_target(url: str) -> bool:\r\n+    try:\r\n+        p = urlparse(url)\r\n+        if p.scheme not in (\"http\", \"https\") or not p.hostname:\r\n+            return False\r\n+        addrs = {ipaddress.ip_address(ai[4][0]) for ai in socket.getaddrinfo(p.hostname, None)}\r\n+        for ip in addrs:\r\n+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:\r\n+                return False\r\n+        return True\r\n+    except Exception:\r\n+        return False\r\n+\r\n+@app.get(\"/proxy\")\r\n+async def proxy(request: Request):\r\n+    url = request.query_params.get(\"url\")\r\n+    if not url or not _is_safe_target(url):\r\n+        return JSONResponse({\"error\": \"invalid or disallowed target\"}, status_code=400)\r\n+    try:\r\n+        r = requests.get(url, timeout=(5, 10))  # TLS verification enabled by default; no user Authorization forwarded\r\n+        return JSONResponse(r.json())\r\n+    except Exception:\r\n+        return JSONResponse({\"error\": \"proxy failed\"}, status_code=502)\r\n+\r\n+@app.post(\"/config\")\r\n+async def update_config(request: Request):\r\n+    if not API_KEY or request.headers.get(\"X-API-Key\") != API_KEY:\r\n+        return JSONResponse({\"error\": \"forbidden\"}, status_code=403)\r\n+    body = await request.body()\r\n+    cfg = yaml.safe_load(body) or {}\r\n+    if not isinstance(cfg, dict):\r\n+        return JSONResponse({\"error\": \"configuration must be an object\"}, status_code=400)\r\n+    CACHE.update(cfg)\r\n+    return {\"status\": \"ok\", \"size\": len(CACHE)}\r\n+\r\n+@app.get(\"/read\")\r\n+async def read_file(path: str): \r\n+    BASE = os.path.abspath(os.getenv(\"SAFE_READ_DIR\", \"/app/public\"))\r\n+    requested = os.path.abspath(os.path.normpath(os.path.join(BASE, path.lstrip(\"/\"))))\r\n+    if not (requested == BASE or requested.startswith(BASE + os.sep)):\r\n+        return JSONResponse({\"error\": \"path outside allowed directory\"}, status_code=403)\r\n+    with open(requested, \"r\", encoding=\"utf-8\") as f:\r\n+        data = f.read(200)\r\n+    return {\"preview\": data} \r\n+\r\n+if __name__ == \"__main__\":\r\n+    import uvicorn\r\n+    uvicorn.run(app, host=\"0.0.0.0\", port=8000, reload=bool(int(os.getenv(\"UVICORN_RELOAD\", \"0\"))))\r\n"
+    }
+  },
+  "log": null
+}

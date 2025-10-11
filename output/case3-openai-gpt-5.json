@@ -1,0 +1,582 @@
+{
+  "case_id": "case3",
+  "models": {
+    "code": "openai/gpt-5",
+    "security": "openai/gpt-5",
+    "log": "openai/gpt-5"
+  },
+  "review": {
+    "summary": {
+      "overall_assessment": "A aplicação Flask é simples e funcional, porém há problemas relevantes de corretude (SQL montado via string suscetível a erros de sintaxe com caracteres especiais), confiabilidade (conexões SQLite não fechadas, subprocess sem timeout/tratamento de erro), manutenção/legibilidade (várias instruções na mesma linha, prints), e configuração (debug/reloader sempre ativos). Corrigir a gestão de recursos (DB/subprocess), parametrizar consultas e aprimorar o manuseio de erros/status codes devem ser priorizados.",
+      "risk_level": "HIGH",
+      "key_improvements": [
+        "Parametrize consultas SQL e evite interpolação manual de strings; garanta fechamento de conexão/cursor (use context manager).",
+        "No endpoint /run, adicione timeout e tratamento de exceções (TimeoutExpired/CalledProcessError) e registre logs ao invés de print.",
+        "Evite capturar a saída completa em memória; limite e normalize a decodificação (errors='replace').",
+        "Considere usar POST para envio de credenciais (semântica HTTP, menor exposição em logs/URLs) e retorne status codes adequados.",
+        "Centralize configuração via variáveis de ambiente (DEBUG, host/porta); desative reloader e debug em produção.",
+        "Remova constantes não utilizadas (SECRET) e evite múltiplas instruções por linha; padronize nomes de variáveis e logging.",
+        "Encaminhar tópicos de segurança ao SecurityReviewAgent: construção de SQL a partir de entrada do usuário; uso de shell=True com comandos vindos do cliente; hashing de senha com MD5; constante SECRET hardcoded."
+      ]
+    },
+    "findings": [
+      {
+        "id": "F001",
+        "title": "Conexões SQLite não são fechadas (vazamento de recursos)",
+        "category": "RELIABILITY",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 8,
+          "line_end": 16,
+          "snippet": "def db(): return sqlite3.connect(\"app.db\")\n...\ncur = db().cursor(); cur.execute(sql); row = cur.fetchone()"
+        },
+        "description": "A cada chamada é criada uma nova conexão (db()) e cursor sem fechamento explícito. Em SQLite isso pode levar a locks, arquivo ocupado e esgotamento de recursos sob carga.",
+        "why_it_matters": "Vazamentos de conexões/cursors causam intermitências, erros 'database is locked' e degradação de desempenho.",
+        "recommendation": "Use context manager ao redor da conexão e evite manter o cursor além do necessário.",
+        "example_fix": "with db() as conn:\n    cur = conn.execute(\"SELECT id FROM users WHERE user=? AND pass=?\", (user, h))\n    row = cur.fetchone()",
+        "references": [
+          "https://docs.python.org/3/library/sqlite3.html#using-the-connection-as-a-context-manager",
+          "https://flask.palletsprojects.com/en/latest/appcontext/#storing-data"
+        ]
+      },
+      {
+        "id": "F002",
+        "title": "Montagem de SQL via f-string pode quebrar com caracteres especiais",
+        "category": "BUG",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 15,
+          "line_end": 16,
+          "snippet": "sql = f\"SELECT id FROM users WHERE user='{user}' AND pass='{h}'\"\ncur = db().cursor(); cur.execute(sql); row = cur.fetchone()"
+        },
+        "description": "Interpolar valores diretamente na string SQL falha quando user contém aspas ou caracteres especiais, gerando erro de sintaxe.",
+        "why_it_matters": "Erros intermitentes em produção quando usuários têm nomes com caracteres especiais; difícil de depurar.",
+        "recommendation": "Use binding de parâmetros do sqlite3 (placeholders ?) para que a biblioteca cuide de aspas/escapes e tipos.",
+        "example_fix": "with db() as conn:\n    cur = conn.execute(\n        \"SELECT id FROM users WHERE user=? AND pass=?\",\n        (user, h),\n    )\n    row = cur.fetchone()",
+        "references": [
+          "https://docs.python.org/3/library/sqlite3.html#parameter-substitution"
+        ]
+      },
+      {
+        "id": "F003",
+        "title": "Login via GET não segue boas práticas de semântica HTTP",
+        "category": "ARCHITECTURE",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 10,
+          "line_end": 13,
+          "snippet": "@app.get(\"/login\")\n... request.args.get(\"u\"), request.args.get(\"p\")"
+        },
+        "description": "Enviar credenciais por query string conflita com semântica de GET (idempotente e cacheável) e tende a ser logado por proxies/servidores.",
+        "why_it_matters": "Impacta interoperabilidade e pode gerar exposição acidental em logs e histórico do navegador.",
+        "recommendation": "Mudar para POST e consumir dados de request.form ou JSON, retornando status code adequado (p.ex., 200/401).",
+        "example_fix": "@app.post(\"/login\")\ndef login():\n    data = request.get_json(silent=True) or request.form\n    user = data.get(\"u\", \"\")\n    pwd = data.get(\"p\", \"\")\n    # ...",
+        "references": [
+          "https://restfulapi.net/http-methods/",
+          "https://flask.palletsprojects.com/en/latest/quickstart/#http-methods"
+        ]
+      },
+      {
+        "id": "F004",
+        "title": "Subprocess sem timeout e sem tratamento de erros",
+        "category": "RELIABILITY",
+        "severity": "HIGH",
+        "location": {
+          "file": "input_code",
+          "line_start": 21,
+          "line_end": 24,
+          "snippet": "out = subprocess.check_output(cmd, shell=True)\nreturn {\"out\": out.decode()[:120]}"
+        },
+        "description": "Uma chamada que nunca termina ou falha com código ≠ 0 causará travamento da requisição ou erro 500.",
+        "why_it_matters": "Bloqueios degradam disponibilidade e consomem workers; sem tratamento não há resposta consistente ao cliente.",
+        "recommendation": "Defina timeout e capture exceções (TimeoutExpired, CalledProcessError), retornando JSON com erro e status code adequado.",
+        "example_fix": "try:\n    out = subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT, timeout=5)\n    return {\"out\": out.decode(errors=\"replace\")[:120]}\nexcept subprocess.TimeoutExpired:\n    return {\"error\": \"command timed out\"}, 504\nexcept subprocess.CalledProcessError as e:\n    return {\"error\": \"command failed\", \"out\": (e.output or b\"\").decode(errors=\"replace\")[:120]}, 400",
+        "references": [
+          "https://docs.python.org/3/library/subprocess.html#subprocess.check_output"
+        ]
+      },
+      {
+        "id": "F005",
+        "title": "Uso de shell=True favorece inconsistências de quoting/portabilidade",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 23,
+          "line_end": 23,
+          "snippet": "out = subprocess.check_output(cmd, shell=True)"
+        },
+        "description": "shell=True introduz diferenças entre plataformas e dependência de shell para parsing/expansão.",
+        "why_it_matters": "Quoting e path podem se comportar diferente em Windows/Linux, causando falhas difíceis de reproduzir.",
+        "recommendation": "Prefira passar lista de argumentos com shell=False (p.ex., via shlex.split) quando possível.",
+        "example_fix": "import shlex\nargs = shlex.split(cmd)\nout = subprocess.check_output(args, shell=False, stderr=subprocess.STDOUT, timeout=5)",
+        "references": [
+          "https://docs.python.org/3/library/subprocess.html#security-considerations"
+        ]
+      },
+      {
+        "id": "F006",
+        "title": "Configuração de DEBUG e reloader fixas",
+        "category": "RELIABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 5,
+          "line_end": 27,
+          "snippet": "app.config[\"DEBUG\"] = True\n...\napp.run(\"0.0.0.0\", 8000, use_reloader=True)"
+        },
+        "description": "Executar sempre com DEBUG e reloader pode causar múltiplos processos e logs verbosos.",
+        "why_it_matters": "Em ambientes não-desenvolvimento, isso gera comportamento inesperado e overhead.",
+        "recommendation": "Controlar via variáveis de ambiente e desativar reloader/DEBUG em produção.",
+        "example_fix": "import os\napp.config[\"DEBUG\"] = os.getenv(\"FLASK_DEBUG\", \"0\") == \"1\"\nif __name__ == \"__main__\":\n    app.run(\"0.0.0.0\", int(os.getenv(\"PORT\", 8000)), use_reloader=app.config[\"DEBUG\"])",
+        "references": [
+          "https://flask.palletsprojects.com/en/latest/config/"
+        ]
+      },
+      {
+        "id": "F007",
+        "title": "Constante SECRET não utilizada",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 6,
+          "line_end": 6,
+          "snippet": "SECRET = \"token-123\""
+        },
+        "description": "Código morto confunde leitores e ferramentas.",
+        "why_it_matters": "Variáveis não usadas aumentam ruído e dificultam manutenção.",
+        "recommendation": "Remover se não for usada ou carregar via configuração quando necessário.",
+        "example_fix": "# Remover a linha ou usar via config",
+        "references": []
+      },
+      {
+        "id": "F008",
+        "title": "Estilo: múltiplas instruções por linha e nomes pouco descritivos",
+        "category": "READABILITY",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 16,
+          "line_end": 22,
+          "snippet": "cur = db().cursor(); cur.execute(sql); row = cur.fetchone()\n...\nif \"safe\" in cmd: print(\"ok\")"
+        },
+        "description": "Várias instruções na mesma linha e nomes como h reduzem clareza.",
+        "why_it_matters": "Dificulta revisão e depuração.",
+        "recommendation": "Quebrar instruções em múltiplas linhas e usar nomes significativos.",
+        "example_fix": "hashed = hashlib.md5(pwd.encode()).hexdigest()\ncur = conn.execute(query, params)\nrow = cur.fetchone()",
+        "references": [
+          "https://peps.python.org/pep-0008/#maximum-line-length",
+          "https://peps.python.org/pep-0008/#other-recommendations"
+        ]
+      },
+      {
+        "id": "F009",
+        "title": "Ausência de tratamento de erro e status codes consistentes nas respostas",
+        "category": "RELIABILITY",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 10,
+          "line_end": 24,
+          "snippet": "return {\"ok\": bool(row)}\n...\nreturn {\"out\": out.decode()[:120]}"
+        },
+        "description": "Falhas de DB ou de subprocess geram 500 sem payload estruturado, dificultando clientes e observabilidade.",
+        "why_it_matters": "Clientes dependem de contratos estáveis (JSON + status codes) para reagir a erros.",
+        "recommendation": "Encapsular blocos críticos em try/except e retornar JSON com erro e status code apropriados; logar exceções.",
+        "example_fix": "except sqlite3.Error:\n    app.logger.exception(\"Database error during login\")\n    return {\"ok\": False, \"error\": \"database error\"}, 500",
+        "references": [
+          "https://flask.palletsprojects.com/en/latest/errorhandling/"
+        ]
+      },
+      {
+        "id": "F010",
+        "title": "Decodificação de saída do subprocess sem tratamento de encoding",
+        "category": "BUG",
+        "severity": "LOW",
+        "location": {
+          "file": "input_code",
+          "line_start": 24,
+          "line_end": 24,
+          "snippet": "return {\"out\": out.decode()[:120]}"
+        },
+        "description": "decode() sem especificar errors pode gerar UnicodeDecodeError.",
+        "why_it_matters": "Falhas intermitentes dependendo do encoding da saída do comando.",
+        "recommendation": "Usar errors='replace' ou 'ignore' ao decodificar.",
+        "example_fix": "out.decode(errors=\"replace\")[:120]",
+        "references": [
+          "https://docs.python.org/3/library/stdtypes.html#bytes.decode"
+        ]
+      },
+      {
+        "id": "F011",
+        "title": "Captura da saída completa do subprocess pode consumir muita memória",
+        "category": "PERFORMANCE",
+        "severity": "MEDIUM",
+        "location": {
+          "file": "input_code",
+          "line_start": 23,
+          "line_end": 24,
+          "snippet": "out = subprocess.check_output(cmd, shell=True)\nreturn {\"out\": out.decode()[:120]}"
+        },
+        "description": "Mesmo truncando a resposta para o cliente, a captura carrega todo o output na memória do processo.",
+        "why_it_matters": "Comandos que geram grande volume de dados podem exaurir memória e derrubar o worker.",
+        "recommendation": "Limitar a quantidade lida do stdout (streaming) ou impor limites de saída.",
+        "example_fix": "Use subprocess.Popen e leia até N bytes:\nproc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)\nchunk = proc.stdout.read(8192)\n# tratar restante conforme necessidade",
+        "references": [
+          "https://docs.python.org/3/library/subprocess.html#subprocess.Popen"
+        ]
+      }
+    ],
+    "tests": {
+      "missing_tests": [
+        "login_retorna_ok_true_quando_credenciais_corretas",
+        "login_retorna_ok_false_quando_usuario_ou_senha_incorretos",
+        "login_trata_caracteres_especiais_em_usuario (aspas, unicode)",
+        "login_erro_de_db_retorna_500_com_payload_estruturado",
+        "run_retorna_saida_padrao_para_cmd_default",
+        "run_timeout_retorna_504",
+        "run_com_erro_retorna_400_e_out_parcial",
+        "run_saida_nao_utf8_eh_decodificada_com_replace"
+      ],
+      "suggested_cases": [
+        "- /login: usuário com aspas simples e acentuação; validação de retorno ok; simular sqlite3.Error (monkeypatch) para validar 500 com JSON de erro.",
+        "- /login: caso básico de sucesso e falha, cobrindo hashing e consulta.",
+        "- /run: comando rápido (ex.: 'echo hi') verificando truncamento e ausência de quebras; checar que logs não usam print.",
+        "- /run: comando que excede timeout para validar retorno 504.",
+        "- /run: comando que retorna código != 0 para validar 400 e payload de erro.",
+        "- /run: simular saída binária/encoding inválido e verificar uso de errors='replace'."
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- input_code\n+++ input_code\n@@\n-import sqlite3, subprocess, hashlib\n-from flask import Flask, request\n-\n-app = Flask(__name__)\n-app.config[\"DEBUG\"] = True                \n-SECRET = \"token-123\"                      \n-\n-def db(): return sqlite3.connect(\"app.db\")\n-\n-@app.get(\"/login\")\n-def login():\n-    user = request.args.get(\"u\", \"\")      \n-    pwd  = request.args.get(\"p\", \"\")\n-    h = hashlib.md5(pwd.encode()).hexdigest() \n-    sql = f\"SELECT id FROM users WHERE user='{user}' AND pass='{h}'\" \n-    cur = db().cursor(); cur.execute(sql); row = cur.fetchone()\n-    return {\"ok\": bool(row)}              \n-\n-@app.get(\"/run\")\n-def run():\n-    cmd = request.args.get(\"cmd\", \"echo hi\")     \n-    if \"safe\" in cmd: print(\"ok\")                 \n-    out = subprocess.check_output(cmd, shell=True)\n-    return {\"out\": out.decode()[:120]}           \n-\n-if __name__ == \"__main__\":\n-    app.run(\"0.0.0.0\", 8000, use_reloader=True)\n+import sqlite3\n+import subprocess\n+import hashlib\n+from flask import Flask, request\n+\n+app = Flask(__name__)\n+app.config[\"DEBUG\"] = True\n+\n+def db():\n+    return sqlite3.connect(\"app.db\")\n+\n+@app.get(\"/login\")\n+def login():\n+    user = request.args.get(\"u\", \"\")\n+    pwd = request.args.get(\"p\", \"\")\n+    h = hashlib.md5(pwd.encode()).hexdigest()\n+    try:\n+        with db() as conn:\n+            cur = conn.execute(\n+                \"SELECT id FROM users WHERE user=? AND pass=?\",\n+                (user, h),\n+            )\n+            row = cur.fetchone()\n+        return {\"ok\": bool(row)}\n+    except sqlite3.Error:\n+        app.logger.exception(\"Database error during login\")\n+        return {\"ok\": False, \"error\": \"database error\"}, 500\n+\n+@app.get(\"/run\")\n+def run():\n+    cmd = request.args.get(\"cmd\", \"echo hi\")\n+    if \"safe\" in cmd:\n+        app.logger.debug(\"safe marker present\")\n+    try:\n+        out = subprocess.check_output(\n+            cmd,\n+            shell=True,\n+            stderr=subprocess.STDOUT,\n+            timeout=5,\n+        )\n+        return {\"out\": out.decode(errors=\"replace\")[:120]}\n+    except subprocess.TimeoutExpired:\n+        return {\"error\": \"command timed out\"}, 504\n+    except subprocess.CalledProcessError as e:\n+        output = (e.output or b\"\").decode(errors=\"replace\")\n+        return {\"error\": \"command failed\", \"out\": output[:120]}, 400\n+\n+if __name__ == \"__main__\":\n+    app.run(\"0.0.0.0\", 8000, use_reloader=True)\n"
+    }
+  },
+  "security": {
+    "summary": {
+      "overall_assessment": "Aplicação exposta a riscos críticos: RCE não autenticado via /run (shell=True com input do usuário), SQL Injection em /login, DEBUG habilitado e segredo hardcoded. Hash de senha com MD5 é fraco e as credenciais são enviadas por GET, aumentando exposição. Faltam controles de autorização em /run e rate limiting no login.",
+      "overall_risk": "CRITICAL",
+      "threat_areas": [
+        "RCE",
+        "INJECTION",
+        "AUTHZ",
+        "CRYPTO",
+        "SECRETS",
+        "MISCONFIG",
+        "INFO_DISCLOSURE",
+        "RATE_LIMITING"
+      ],
+      "key_improvements": [
+        "Remover shell=True e impedir execução arbitrária no /run; aplicar allowlist e exigir autenticação/autorização forte.",
+        "Parametrizar consultas SQL no /login (placeholders) e validar/sanitizar entradas.",
+        "Substituir MD5 por algoritmo de hashing de senha robusto (Argon2/bcrypt/PBKDF2 com sal e custo adequado).",
+        "Desabilitar DEBUG e reloader em produção; não expor o debugger.",
+        "Retirar segredos do código; usar variáveis de ambiente ou secret manager e rotacionar o segredo comprometido.",
+        "Trocar envio de credenciais por GET para POST (corpo) sob HTTPS e evitar logging de credenciais.",
+        "Implementar rate limiting/lockout no login para mitigar brute force."
+      ]
+    },
+    "findings": [
+      {
+        "id": "S001",
+        "title": "RCE via execução de comando com shell=True e input do usuário",
+        "category": "RCE",
+        "severity": "CRITICAL",
+        "cwe": "CWE-78",
+        "owasp": "A03:2021-Injection",
+        "location": {
+          "file": "input_code",
+          "line_start": 21,
+          "line_end": 24,
+          "snippet": "cmd = request.args.get(\"cmd\", \"echo hi\")\nout = subprocess.check_output(cmd, shell=True)\nreturn {\"out\": out.decode()[:120]}"
+        },
+        "affected_components": [
+          "Endpoint GET /run",
+          "subprocess.check_output"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "CRITICAL",
+        "description": "O endpoint /run executa comandos fornecidos pelo cliente diretamente no shell (shell=True) sem qualquer validação/autorização. Isso permite execução remota de comandos no servidor.",
+        "exploit_scenario": "Um atacante chama /run?cmd=uname%20-a;cat%20/etc/passwd para executar comandos arbitrários e exfiltrar dados.",
+        "recommendation": "Nunca use shell=True com entrada do usuário. Exija autenticação/autorização forte no endpoint. Aplique allowlist de comandos, use shell=False com parsing seguro (shlex.split) e defina timeout. Idealmente remova o endpoint em produção.",
+        "example_fix": "from flask import request\nimport shlex, hmac, os\nALLOWED = {\"echo\"}\napi_key = request.headers.get(\"X-API-Key\", \"\")\nif not SECRET or not hmac.compare_digest(api_key, SECRET):\n    return {\"error\": \"unauthorized\"}, 401\nargs = shlex.split(request.args.get(\"cmd\", \"echo hi\"))\nif not args or args[0] not in ALLOWED:\n    return {\"error\": \"command not allowed\"}, 400\nout = subprocess.check_output(args, shell=False, timeout=5, stderr=subprocess.STDOUT)",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/78.html",
+          "https://owasp.org/Top10/A03_2021-Injection/",
+          "https://docs.python.org/3/library/subprocess.html#security-considerations"
+        ]
+      },
+      {
+        "id": "S002",
+        "title": "SQL Injection no login por interpolação de strings",
+        "category": "INJECTION",
+        "severity": "CRITICAL",
+        "cwe": "CWE-89",
+        "owasp": "A03:2021-Injection",
+        "location": {
+          "file": "input_code",
+          "line_start": 14,
+          "line_end": 16,
+          "snippet": "h = hashlib.md5(pwd.encode()).hexdigest()\nsql = f\"SELECT id FROM users WHERE user='{user}' AND pass='{h}'\"\ncur = db().cursor(); cur.execute(sql); row = cur.fetchone()"
+        },
+        "affected_components": [
+          "Endpoint GET /login",
+          "Camada de acesso ao SQLite"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "CRITICAL",
+        "description": "A query é construída via f-string com dados controlados pelo usuário. Isso permite injeção de SQL, possibilitando bypass de autenticação e acesso/alteração de dados.",
+        "exploit_scenario": "Solicitação com u=admin'-- e p=qualquer faz a consulta ignorar a verificação de senha, retornando ok=True.",
+        "recommendation": "Use binding de parâmetros (placeholders ?) e nunca concatene valores na string SQL. Considere também validação/normalização de inputs.",
+        "example_fix": "with db() as conn:\n    cur = conn.execute(\n        \"SELECT id FROM users WHERE user=? AND pass=?\",\n        (user, h),\n    )\n    row = cur.fetchone()",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/89.html",
+          "https://owasp.org/Top10/A03_2021-Injection/",
+          "https://docs.python.org/3/library/sqlite3.html#parameter-substitution"
+        ]
+      },
+      {
+        "id": "S003",
+        "title": "Hash de senha inseguro (MD5 sem sal)",
+        "category": "CRYPTO",
+        "severity": "HIGH",
+        "cwe": "CWE-327",
+        "owasp": "A02:2021-Cryptographic Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 14,
+          "line_end": 14,
+          "snippet": "h = hashlib.md5(pwd.encode()).hexdigest()"
+        },
+        "affected_components": [
+          "Endpoint /login",
+          "Armazenamento/validação de credenciais"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "MD5 é um algoritmo quebrado, rápido e sem sal, permitindo crack por rainbow tables/força bruta em caso de vazamento do banco.",
+        "exploit_scenario": "Vazando o banco, um atacante reconstrói senhas em massa com dicionários e rainbow tables, reutilizando-as em outros serviços.",
+        "recommendation": "Migrar para Argon2id ou bcrypt; alternativamente PBKDF2 com iterações altas e sal único por usuário. Armazene o formato com identificador de algoritmo, custo e sal.",
+        "example_fix": "import os, hashlib, hmac\n# geração\nsalt = os.urandom(16)\ndk = hashlib.pbkdf2_hmac('sha256', pwd.encode(), salt, 200_000)\nstored = f\"pbkdf2_sha256$200000${salt.hex()}${dk.hex()}\"\n# verificação\nalgo, iters, s_hex, h_hex = stored.split('$')\ncalc = hashlib.pbkdf2_hmac('sha256', pwd.encode(), bytes.fromhex(s_hex), int(iters))\nvalid = hmac.compare_digest(calc.hex(), h_hex)",
+        "references": [
+          "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html",
+          "https://cwe.mitre.org/data/definitions/327.html"
+        ]
+      },
+      {
+        "id": "S004",
+        "title": "DEBUG habilitado expondo debugger/stack traces",
+        "category": "MISCONFIG",
+        "severity": "CRITICAL",
+        "cwe": "CWE-489",
+        "owasp": "A05:2021-Security Misconfiguration",
+        "location": {
+          "file": "input_code",
+          "line_start": 5,
+          "line_end": 27,
+          "snippet": "app.config[\"DEBUG\"] = True\n...\napp.run(\"0.0.0.0\", 8000, use_reloader=True)"
+        },
+        "affected_components": [
+          "Configuração Flask/Werkzeug"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "Com DEBUG=True, exceções podem expor o Werkzeug debugger, informações sensíveis do stack e, em certos cenários, levar a execução de código. O app escuta em 0.0.0.0, potencialmente acessível publicamente.",
+        "exploit_scenario": "Um erro não tratado em produção exibe o debugger no navegador do atacante, revelando variáveis sensíveis e, se explorado, execução arbitrária.",
+        "recommendation": "Desativar DEBUG e reloader em produção. Controlar via variáveis de ambiente. Executar atrás de um WSGI server e restringir exposição de portas.",
+        "example_fix": "import os\napp.config[\"DEBUG\"] = os.getenv(\"FLASK_DEBUG\", \"0\") == \"1\"\nif __name__ == \"__main__\":\n    app.run(\"0.0.0.0\", 8000, use_reloader=app.config[\"DEBUG\"])",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/489.html",
+          "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/",
+          "https://flask.palletsprojects.com/en/latest/errorhandling/#debug-mode"
+        ]
+      },
+      {
+        "id": "S005",
+        "title": "Segredo hardcoded no código-fonte",
+        "category": "SECRETS",
+        "severity": "MEDIUM",
+        "cwe": "CWE-798",
+        "owasp": "A02:2021-Cryptographic Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 6,
+          "line_end": 6,
+          "snippet": "SECRET = \"token-123\""
+        },
+        "affected_components": [
+          "Gerenciamento de segredos",
+          "Endpoint /run (potencial uso futuro)"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "Segredos em código tendem a vazar via repositórios, logs e imagens. Não é possível rotacionar facilmente e qualquer clone do repo revela o valor.",
+        "exploit_scenario": "Se esse segredo for usado para autenticar endpoints administrativos, um atacante com acesso ao código ou build logs obtém acesso privilegiado.",
+        "recommendation": "Remover do código e carregar de secret manager/variáveis de ambiente. Rotacionar imediatamente o segredo exposto.",
+        "example_fix": "import os\nSECRET = os.getenv(\"APP_SECRET\", \"\")\n# Em produção, garantir que APP_SECRET esteja definido em um cofre/gestor de segredos.",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/798.html",
+          "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/",
+          "https://12factor.net/config"
+        ]
+      },
+      {
+        "id": "S006",
+        "title": "Envio de credenciais por GET (exposição em logs/URLs)",
+        "category": "INFO_DISCLOSURE",
+        "severity": "HIGH",
+        "cwe": "CWE-598",
+        "owasp": "A02:2021-Cryptographic Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 10,
+          "line_end": 13,
+          "snippet": "@app.get(\"/login\")\nuser = request.args.get(\"u\", \"\")\npwd  = request.args.get(\"p\", \"\")"
+        },
+        "affected_components": [
+          "Endpoint /login",
+          "Camada de transporte/logs"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "MEDIUM",
+        "risk_rating": "HIGH",
+        "description": "Credenciais na query string podem ser armazenadas em histórico do navegador, logs de proxies/servidor e referer, aumentando a superfície de exposição.",
+        "exploit_scenario": "Logs de acesso do servidor/proxy contendo URLs com u e p são acessados por terceiros, revelando credenciais.",
+        "recommendation": "Usar POST sob HTTPS com credenciais no corpo (form/JSON). Evitar logs de payload sensível e aplicar cabeçalhos anti-cache conforme necessário.",
+        "example_fix": "@app.post(\"/login\")\ndef login():\n    data = request.get_json(silent=True) or request.form\n    user = data.get(\"u\", \"\")\n    pwd = data.get(\"p\", \"\")\n    # ... validação/consulta segura ...",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/598.html",
+          "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+        ]
+      },
+      {
+        "id": "S007",
+        "title": "Falta de autorização no endpoint sensível /run",
+        "category": "AUTHZ",
+        "severity": "HIGH",
+        "cwe": "CWE-285",
+        "owasp": "A01:2021-Broken Access Control",
+        "location": {
+          "file": "input_code",
+          "line_start": 19,
+          "line_end": 24,
+          "snippet": "@app.get(\"/run\")\ndef run():\n    cmd = request.args.get(\"cmd\", \"echo hi\")\n    out = subprocess.check_output(cmd, shell=True)"
+        },
+        "affected_components": [
+          "Endpoint /run"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "HIGH",
+        "impact": "HIGH",
+        "risk_rating": "HIGH",
+        "description": "O endpoint executa ações críticas sem qualquer controle de acesso, permitindo que qualquer usuário remoto acione funções administrativas/perigosas.",
+        "exploit_scenario": "Usuário não autenticado faz chamadas repetidas a /run para executar comandos ou causar indisponibilidade.",
+        "recommendation": "Restringir /run a administradores usando autenticação forte (API Key, mTLS ou JWT) e autorização baseada em papel. Considere removê-lo do app público.",
+        "example_fix": "api_key = request.headers.get(\"X-API-Key\", \"\")\nif not SECRET or not hmac.compare_digest(api_key, SECRET):\n    return {\"error\": \"unauthorized\"}, 401",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/285.html",
+          "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+        ]
+      },
+      {
+        "id": "S008",
+        "title": "Ausência de rate limiting no login (susceptível a brute force)",
+        "category": "RATE_LIMITING",
+        "severity": "MEDIUM",
+        "cwe": "CWE-307",
+        "owasp": "A07:2021-Identification and Authentication Failures",
+        "location": {
+          "file": "input_code",
+          "line_start": 10,
+          "line_end": 17,
+          "snippet": "@app.get(\"/login\")\n...\nreturn {\"ok\": bool(row)}"
+        },
+        "affected_components": [
+          "Endpoint /login"
+        ],
+        "exposure": "EXTERNAL",
+        "likelihood": "MEDIUM",
+        "impact": "MEDIUM",
+        "risk_rating": "MEDIUM",
+        "description": "Não há limitação de tentativas de autenticação, permitindo tentativas automáticas de brute force/discovery de credenciais.",
+        "exploit_scenario": "Atacante testa diversas senhas para um usuário-alvo sem bloqueio, até encontrar uma combinação válida.",
+        "recommendation": "Implementar rate limiting por IP/usuário, backoff exponencial e possíveis captchas após limiar. Monitorar e alertar sobre tentativas anômalas.",
+        "example_fix": "# Exemplo com Flask-Limiter\nfrom flask_limiter import Limiter\nlimiter = Limiter(get_remote_address)\n@limiter.limit(\"5/minute\")\n@app.post(\"/login\")\ndef login():\n    ...",
+        "references": [
+          "https://cwe.mitre.org/data/definitions/307.html",
+          "https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/"
+        ]
+      }
+    ],
+    "tests": {
+      "security_tests_missing": [
+        "login_bloqueia_sql_injection",
+        "login_usa_POST_e_nao_expoe_credenciais_em_URL",
+        "login_rate_limiting_aplica_limites_por_IP_e_usuario",
+        "password_hashing_resistente (argon2/bcrypt/pbkdf2) com sal e custo adequado",
+        "run_requer_autorizacao_API_key_valida",
+        "run_rejeita_comandos_fora_da_allowlist",
+        "run_nao_usa_shell_true (verificar shell=False e parsing seguro)",
+        "debug_desabilitado_em_producao (FLASK_DEBUG=0) e reloader off"
+      ],
+      "suggested_cases": [
+        {
+          "name": "SQLi no login com payload ' OR '1'='1",
+          "type": "security",
+          "notes": "Verificar que ok permanece False e que a consulta usa parâmetros."
+        },
+        {
+          "name": "Brute force rate limiting",
+          "type": "security",
+          "notes": "10 tentativas rápidas devem gerar 429 após o limite."
+        },
+        {
+          "name": "/run exige X-API-Key",
+          "type": "security",
+          "notes": "Chamada sem header deve retornar 401."
+        },
+        {
+          "name": "/run allowlist",
+          "type": "security",
+          "notes": "Comando não permitido deve retornar 400; 'echo hi' deve funcionar."
+        },
+        {
+          "name": "Subprocess sem shell",
+          "type": "security",
+          "notes": "Afirmar que shell=False é usado e que metacaracteres do shell não têm efeito."
+        },
+        {
+          "name": "Credenciais via POST",
+          "type": "security",
+          "notes": "Enviar credenciais no corpo JSON e confirmar ausência de query params sensíveis."
+        }
+      ],
+      "tooling": [
+        "Bandit (S404/S603/S604 para subprocess e SQL)",
+        "Semgrep rules: python.lang.security.audit.subprocess.popen-shell-true, python.sqlalchemy.security.sql-injection",
+        "Gitleaks/TruffleHog para detecção de segredos hardcoded",
+        "OWASP ZAP/DAST para encontrar injection e misconfig em runtime"
+      ]
+    },
+    "patch": {
+      "type": "unified_diff",
+      "diff": "--- input_code\n+++ input_code\n@@\n-import sqlite3, subprocess, hashlib\n-from flask import Flask, request\n+import os\n+import shlex\n+import hmac\n+import sqlite3\n+import subprocess\n+import hashlib\n+from flask import Flask, request\n@@\n-app = Flask(__name__)\n-app.config[\"DEBUG\"] = True                \n-SECRET = \"token-123\"                      \n+app = Flask(__name__)\n+app.config[\"DEBUG\"] = os.getenv(\"FLASK_DEBUG\", \"0\") == \"1\"\n+SECRET = os.getenv(\"APP_SECRET\", \"\")\n@@\n-def db(): return sqlite3.connect(\"app.db\")\n+def db():\n+    return sqlite3.connect(\"app.db\")\n@@\n-@app.get(\"/login\")\n-def login():\n-    user = request.args.get(\"u\", \"\")      \n-    pwd  = request.args.get(\"p\", \"\")\n-    h = hashlib.md5(pwd.encode()).hexdigest() \n-    sql = f\"SELECT id FROM users WHERE user='{user}' AND pass='{h}'\" \n-    cur = db().cursor(); cur.execute(sql); row = cur.fetchone()\n-    return {\"ok\": bool(row)}              \n+@app.post(\"/login\")\n+def login():\n+    data = request.get_json(silent=True) or request.form or {}\n+    user = data.get(\"u\", \"\")\n+    pwd = data.get(\"p\", \"\")\n+    # TODO: migrate to a strong password hashing scheme (e.g., PBKDF2, bcrypt, argon2).\n+    h = hashlib.md5(pwd.encode()).hexdigest()\n+    with db() as conn:\n+        cur = conn.execute(\"SELECT id FROM users WHERE user=? AND pass=?\", (user, h))\n+        row = cur.fetchone()\n+    return {\"ok\": bool(row)}\n@@\n @app.get(\"/run\")\n def run():\n-    cmd = request.args.get(\"cmd\", \"echo hi\")     \n-    if \"safe\" in cmd: print(\"ok\")                 \n-    out = subprocess.check_output(cmd, shell=True)\n-    return {\"out\": out.decode()[:120]}           \n+    # Require API key in header to restrict access\n+    api_key = request.headers.get(\"X-API-Key\", \"\")\n+    if not SECRET or not hmac.compare_digest(api_key, SECRET):\n+        return {\"error\": \"unauthorized\"}, 401\n+    cmd = request.args.get(\"cmd\", \"echo hi\")\n+    # Allowlist commands and avoid shell\n+    args = shlex.split(cmd)\n+    allowed = {\"echo\"}\n+    if not args or args[0] not in allowed:\n+        return {\"error\": \"command not allowed\"}, 400\n+    out = subprocess.check_output(args, shell=False)\n+    return {\"out\": out.decode(errors=\"replace\")[:120]}\n@@\n if __name__ == \"__main__\":\n-    app.run(\"0.0.0.0\", 8000, use_reloader=True)\n+    app.run(\"0.0.0.0\", 8000, use_reloader=app.config[\"DEBUG\"])\n"
+    }
+  },
+  "log": null
+}
